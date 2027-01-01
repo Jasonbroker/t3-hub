@@ -1,0 +1,4451 @@
+Tablet Workbench | Unofficial Android source patch
+Base: https://github.com/pingdotgg/t3code at v0.1.18
+Commit: 54edf6af83e72fefa86c2977afdd762b9075101c
+Source: https://github.com/Jasonbroker/t3-hub
+Independent project, not affiliated with or endorsed by T3 Tools, Inc.
+No rights to upstream branding are granted.
+
+MIT License
+
+Copyright (c) 2026-2027 Tablet Workbench contributors
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/apps/mobile/src/features/hub/FocusCard.tsx b/apps/mobile/src/features/hub/FocusCard.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ea218eaa8b0d09926fc5114a48f07907ad33473
+--- /dev/null
++++ b/apps/mobile/src/features/hub/FocusCard.tsx
+@@ -0,0 +1,280 @@
++import IconArrowUpRight from "@tabler/icons-react-native/IconArrowUpRight";
++import IconCheck from "@tabler/icons-react-native/IconCheck";
++import IconChevronRight from "@tabler/icons-react-native/IconChevronRight";
++import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
++import IconX from "@tabler/icons-react-native/IconX";
++import {
++  hubTurnEnded,
++  type HubProposal,
++  type HubQuestion,
++  type HubTask,
++} from "@t3tools/client-runtime/hub";
++import { Pressable, View } from "react-native";
++
++import { AppText as Text } from "../../components/ui/AppText";
++import { Action, Indicator, labels, palette as p, styles as s, taskColor } from "./controls";
++import type { ConsoleProps } from "./HubConsole";
++import { Horizon } from "./Horizon";
++import { hubCopy as c } from "./zh-CN";
++
++type CardProps = {
++  readonly desk: ConsoleProps;
++  readonly question: HubQuestion | null;
++  readonly compact: boolean;
++  readonly large: boolean;
++  readonly pick: (index: number) => void;
++  readonly submit: () => void;
++  readonly cancel: () => void;
++  readonly canAnswer: boolean;
++  readonly proposal: HubProposal | null;
++  readonly sending: boolean;
++  readonly disabled: boolean;
++  readonly onOpen: (task: HubTask) => void;
++  readonly onType: () => void;
++};
++
++function QuestionActions(props: CardProps) {
++  const { question, compact, proposal, desk, canAnswer } = props;
++  if (!question || !canAnswer) return null;
++  if (proposal)
++    return (
++      <View style={{ gap: 14 }}>
++        <Text
++          style={[
++            s.headline,
++            { fontSize: compact ? 23 : 29, lineHeight: compact ? 33 : 41, color: p.accent },
++          ]}
++        >
++          {proposal.label}
++        </Text>
++        <View style={s.wrap}>
++          <Action
++            primary
++            icon={IconCheck}
++            label={props.sending ? c.sending : desk.demo ? c.confirmDemo : c.confirmSend}
++            disabled={props.disabled}
++            onPress={props.submit}
++          />
++          <Action icon={IconX} label={c.cancel} disabled={props.sending} onPress={props.cancel} />
++        </View>
++      </View>
++    );
++  const options = question.question.options;
++  const inline =
++    !compact && options.length === 2 && options.every((option) => option.label.length <= 9);
++  return (
++    <View style={{ flexDirection: inline ? "row" : "column", gap: 12 }}>
++      {options.map((option, index) => (
++        <Pressable
++          key={JSON.stringify([option.value, option.label, index])}
++          accessibilityRole="button"
++          accessibilityLabel={String(index + 1) + "，" + option.label}
++          accessibilityHint={option.description || undefined}
++          disabled={props.disabled}
++          onPress={() => props.pick(index)}
++          style={({ pressed }) => [
++            s.row,
++            {
++              minHeight: compact ? 60 : 74,
++              borderColor: "#48605E",
++              borderWidth: 1,
++              paddingVertical: 10,
++              paddingHorizontal: compact ? 12 : 16,
++              borderRadius: 19,
++              backgroundColor: pressed ? p.tint : "#25353B",
++              flex: inline ? 1 : undefined,
++              opacity: props.disabled ? 0.6 : 1,
++            },
++          ]}
++        >
++          <View
++            style={{
++              borderRadius: 11,
++              backgroundColor: "#34504E",
++              width: 38,
++              height: 38,
++              alignItems: "center",
++              justifyContent: "center",
++            }}
++          >
++            <Text style={{ fontWeight: "700", fontSize: 22, color: p.accent }}>{index + 1}</Text>
++          </View>
++          <Text
++            style={[
++              s.grow,
++              {
++                color: p.ink,
++                fontWeight: "600",
++                fontSize: compact ? 21 : 24,
++                lineHeight: compact ? 30 : 34,
++              },
++            ]}
++          >
++            {option.label}
++          </Text>
++        </Pressable>
++      ))}
++      {question.question.allowCustomAnswer !== false && !options.length ? (
++        <Action
++          icon={IconKeyboard}
++          label={c.enterText}
++          disabled={props.disabled}
++          onPress={props.onType}
++        />
++      ) : null}
++    </View>
++  );
++}
++
++export function FocusCard(props: CardProps) {
++  const { desk, question, proposal, compact, large } = props;
++  const { item, detail, machines } = desk;
++  const task = item?.task;
++  const live = machines.some((m) => m.state === "live");
++  const syncing = machines.some((m) => m.state === "syncing");
++  const blocked =
++    task?.status === "approval" ||
++    task?.status === "attention" ||
++    (task?.status === "question" && detail?.ready && !question);
++  const pending =
++    !!task && (task.status === "question" || hubTurnEnded(task.status)) && !detail?.ready;
++  const color = proposal ? p.accent : task ? taskColor(task.status) : live ? p.accent : p.mute;
++  const status = proposal
++    ? c.waitingForYou
++    : task
++      ? labels[task.status]
++      : live
++        ? c.title
++        : syncing
++          ? c.syncing
++          : c.offline;
++  const empty = live
++    ? c.allQuiet
++    : syncing
++      ? c.checkingConnections
++      : machines.length
++        ? c.disconnected
++        : c.unpaired;
++  const title = proposal
++    ? question?.question.question
++    : question?.question.question || (task ? task.title || c.unnamed : empty);
++  const font = proposal ? 24 : compact ? 30 : large ? 48 : 40;
++  const instruction = blocked
++    ? c.onlyOpen
++    : pending
++      ? c.detailPending
++      : task && (task.readOnly || !item?.machine.canOperate)
++        ? c.readOnly
++        : !task && live
++          ? desk.options.announce
++            ? c.activeHint
++            : c.quietHint
++          : null;
++  const reply = detail?.reply;
++  const sent = desk.conversation && !blocked && !question ? desk.lastMessage : undefined;
++  const showArtwork = !question && !blocked && !reply && !sent;
++  return (
++    <View
++      style={{
++        overflow: "hidden",
++        flexGrow: 1,
++        borderWidth: 1,
++        borderColor: p.edge,
++        borderRadius: compact ? 24 : 32,
++        backgroundColor: p.panel,
++        padding: compact ? 20 : large ? 34 : 28,
++        gap: compact ? 16 : 22,
++        justifyContent: "space-between",
++        minHeight: compact ? 270 : large ? 380 : 330,
++      }}
++    >
++      {showArtwork ? <Horizon color={color} /> : null}
++      <View style={[s.row, { flexWrap: "wrap" }]}>
++        <Indicator color={color} />
++        <Text style={{ color, fontSize: compact ? 18 : 21, lineHeight: 29, fontWeight: "700" }}>
++          {status}
++        </Text>
++        {item ? (
++          <Text
++            style={[s.label, s.grow, { textAlign: "right", fontSize: compact ? 15 : 18 }]}
++            numberOfLines={1}
++          >
++            {[item.machine.label, question && desk.conversation ? task?.title : task?.project]
++              .filter(Boolean)
++              .join("  ·  ")}
++          </Text>
++        ) : null}
++      </View>
++      <View style={{ gap: 14, justifyContent: "center", flexGrow: 1 }}>
++        <Text
++          accessibilityRole="header"
++          style={{
++            color: p.ink,
++            fontSize: font,
++            lineHeight: Math.ceil(font * 1.32),
++            fontWeight: "700",
++            letterSpacing: -0.85,
++          }}
++          numberOfLines={question ? undefined : 3}
++          adjustsFontSizeToFit={!question}
++          minimumFontScale={0.73}
++        >
++          {title}
++        </Text>
++        {sent ? (
++          <Text
++            numberOfLines={reply ? 1 : 2}
++            style={{ color: p.accent, fontSize: compact ? 18 : 21, lineHeight: compact ? 26 : 30 }}
++          >
++            {c.lastSaid + sent}
++          </Text>
++        ) : null}
++        {reply ? (
++          <Text
++            numberOfLines={4}
++            style={{ color: "#D2DEEB", fontSize: compact ? 21 : 24, lineHeight: compact ? 31 : 36 }}
++          >
++            {reply}
++          </Text>
++        ) : null}
++        {instruction ? (
++          <Text style={[s.label, { fontSize: compact ? 17 : 20, lineHeight: 29 }]}>
++            {instruction}
++          </Text>
++        ) : null}
++      </View>
++      <QuestionActions {...props} />
++      {!machines.length ? (
++        <Action label={c.connectFirst} primary onPress={desk.onAdd} />
++      ) : (
++        <View style={[s.row, { minHeight: 48, justifyContent: "space-between" }]}>
++          {task && desk.onOpen ? (
++            <Pressable
++              accessibilityRole="button"
++              style={[s.row, { minHeight: 48, gap: 6 }]}
++              onPress={() => props.onOpen(task)}
++              disabled={props.sending}
++            >
++              <Text style={[s.label, { color: blocked ? p.accent : p.ink }]}>{c.openFull}</Text>
++              <IconArrowUpRight size={21} color={blocked ? p.accent : p.ink} />
++            </Pressable>
++          ) : (
++            <Text style={[s.sub, s.grow]} numberOfLines={1}>
++              {desk.demo ? c.demoNote : c.overline}
++            </Text>
++          )}
++          {desk.items.length > 1 && !proposal ? (
++            <Pressable
++              accessibilityRole="button"
++              style={[s.row, { minHeight: 48, gap: 2 }]}
++              onPress={() => desk.step(1)}
++            >
++              <Text style={[s.label, { color: p.ink }]}>{c.next}</Text>
++              <IconChevronRight size={22} color={p.ink} />
++            </Pressable>
++          ) : null}
++        </View>
++      )}
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/Horizon.tsx b/apps/mobile/src/features/hub/Horizon.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..45e153dc806c8114dd92941d9d18fb45637f4eaa
+--- /dev/null
++++ b/apps/mobile/src/features/hub/Horizon.tsx
+@@ -0,0 +1,42 @@
++import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from "react-native-svg";
++import { StyleSheet, View } from "react-native";
++
++// Static artwork. A device left on a desk should not render a frame loop.
++export function Horizon({ color }: { readonly color: string }) {
++  return (
++    <View
++      pointerEvents="none"
++      accessible={false}
++      importantForAccessibility="no-hide-descendants"
++      style={StyleSheet.absoluteFill}
++    >
++      <Svg width="100%" height="100%" viewBox="0 0 720 440" preserveAspectRatio="none">
++        <Defs>
++          <RadialGradient id="halo" cx="88%" cy="98%" rx="92%" ry="98%">
++            <Stop offset="0" stopColor={color} stopOpacity={0.19} />
++            <Stop offset="1" stopColor={color} stopOpacity={0} />
++          </RadialGradient>
++          <LinearGradient id="tide" x1="0%" y1="0%" x2="100%" y2="0%">
++            <Stop offset="0" stopColor={color} stopOpacity={0} />
++            <Stop offset="0.5" stopColor={color} stopOpacity={0.4} />
++            <Stop offset="0.87" stopColor={color} stopOpacity={1} />
++            <Stop offset="1" stopColor={color} stopOpacity={0.35} />
++          </LinearGradient>
++        </Defs>
++        <Path d="M0 0H720V440H0Z" fill="url(#halo)" />
++        {Array.from({ length: 12 }, (_, i) => (
++          <Path
++            key={i}
++            d={`M-30 ${380 + i * 7} C160 ${342 + i * 10} 235 ${440 - i * 7} 396 ${385 + i * 4} S603 ${272 + i * 13} 770 ${341 + i * 3}`}
++            fill="none"
++            stroke="url(#tide)"
++            strokeWidth={i === 0 ? 2.4 : 1.25}
++            opacity={i === 0 ? 0.85 : 0.39 - i * 0.024}
++          />
++        ))}
++        <Circle cx="612" cy="311" r="11" fill={color} opacity="0.09" />
++        <Circle cx="612" cy="311" r="4" fill={color} opacity="0.96" />
++      </Svg>
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/HubConsole.tsx b/apps/mobile/src/features/hub/HubConsole.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b43c715c55e89e0d4e6e431106c6d7fd8b50c678
+--- /dev/null
++++ b/apps/mobile/src/features/hub/HubConsole.tsx
+@@ -0,0 +1,673 @@
++import IconCheck from "@tabler/icons-react-native/IconCheck";
++import IconX from "@tabler/icons-react-native/IconX";
++import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
++import IconMicrophone from "@tabler/icons-react-native/IconMicrophone";
++import IconPlayerStop from "@tabler/icons-react-native/IconPlayerStop";
++import IconVolume from "@tabler/icons-react-native/IconVolume";
++import IconWaveSine from "@tabler/icons-react-native/IconWaveSine";
++import {
++  canConverse,
++  conversationIntent,
++  hubTurnEnded,
++  hubEventKey,
++  parseHubSpeech,
++  proposeAnswer,
++  type HubMachine,
++  type HubProposal,
++  type HubTask,
++  type WorkbenchItem,
++} from "@t3tools/client-runtime/hub";
++import { useEffect, useEffectEvent, useRef, useState } from "react";
++import { AppState, ScrollView, View } from "react-native";
++import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
++import { spokenFocus, type WorkbenchDetail } from "./spokenTurn";
++import { Action, brief, palette as p, styles as s } from "./controls";
++import { hubCopy as c } from "./zh-CN";
++import { useHubVoice } from "./useHubVoice";
++import { useWakePhrase } from "./useWakePhrase";
++import { DeskHeader, TaskRail, TaskPicker, PanelFrame } from "./WorkbenchLayout";
++import { FocusCard } from "./FocusCard";
++import { SoundPanel } from "./SoundPanel";
++import type { DeskOptions, Panel } from "./HubScreen";
++
++export interface ConsoleProps {
++  readonly demo: boolean;
++  readonly active: boolean;
++  readonly awake: boolean;
++  readonly machines: readonly HubMachine[];
++  readonly items: readonly WorkbenchItem[];
++  readonly item?: WorkbenchItem;
++  readonly detail?: WorkbenchDetail;
++  readonly conversation: boolean;
++  readonly startConversation: (item?: WorkbenchItem) => void;
++  readonly endConversation: () => void;
++  readonly initialListen: boolean;
++  readonly lastMessage?: string;
++  readonly rememberMessage: (text: string) => void;
++  readonly onMessage: (task: HubTask, text: string) => Promise<"sent" | "stale" | "check" | "demo">;
++  readonly waiting?: WorkbenchItem;
++  readonly pinned: boolean;
++  readonly autoRead: boolean;
++  readonly panel: Panel;
++  readonly options: DeskOptions;
++  readonly changeOptions: (patch: Partial<DeskOptions>) => void;
++  readonly show: (panel: Panel) => void;
++  readonly step: (delta: 1 | -1, read?: boolean) => void;
++  readonly choose: (item: WorkbenchItem | null) => void;
++  readonly pin: () => void;
++  readonly onLeave: () => void;
++  readonly onExit: () => void;
++  readonly onMode: (mode: "demo" | "live") => void;
++  readonly onAdd: () => void;
++  readonly onOpen?: (task: HubTask) => void;
++  readonly onFollowUp?: (task: HubTask, text: string) => boolean;
++  readonly onVoiceSettings: () => void;
++  readonly onSubmit: (
++    task: HubTask,
++    proposal: HubProposal,
++  ) => Promise<"sent" | "stale" | "check" | "demo">;
++}
++
++export function HubConsole(desk: ConsoleProps) {
++  const { item, detail, demo, panel, show, options, conversation } = desk;
++  const [layout, resize] = useState({ wide: false, compact: false, tall: false, large: false });
++  const { wide, compact, tall, large } = layout;
++  const [typed, setTyped] = useState("");
++  const [notice, setNotice] = useState("");
++  const [proposal, setProposal] = useState<HubProposal | null>(null);
++  const [submitting, setSubmitting] = useState(false);
++  const [done, setDone] = useState(false);
++  const attempted = useRef(false);
++  const question = detail?.question ?? null;
++  const canAnswer = !!(item && canConverse(item) && detail?.live && question && !done);
++  const text = spokenFocus(desk);
++  const sendingMessage = useRef(false);
++  const canTalk = !!(
++    item &&
++    canConverse(item) &&
++    detail?.ready &&
++    (item.task.status !== "question" || canAnswer)
++  );
++  const voice = useHubVoice(
++    (demo ? "demo" : "live") +
++      (conversation ? "/conversation/" : "/board/") +
++      (item ? hubEventKey(item.task) : "brief"),
++    command,
++    demo,
++    desk.machines,
++    options,
++    conversation,
++  );
++  const busy = voice.isBusy || submitting;
++  const recording = voice.phase === "recording";
++  const free = desk.active && !busy && !voice.speaking && panel === null;
++  const listeningForWake =
++    free &&
++    voice.isAvailable &&
++    voice.useLocal &&
++    options.wake &&
++    (!conversation || canTalk) &&
++    !desk.initialListen &&
++    !desk.autoRead;
++  useWakePhrase(
++    listeningForWake,
++    options.microphone,
++    () => {
++      desk.pin();
++      setNotice("");
++      voice.read(c.wakeAck, true);
++    },
++    () => {
++      desk.changeOptions({ wake: false });
++      setNotice(options.microphone ? c.micUnavailable : c.wakeFailed);
++    },
++  );
++  const release = useEffectEvent(() => desk.onLeave());
++  const autoAdvance = !conversation && free && !!desk.waiting && !proposal;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a manually selected item must not silence the other computer indefinitely
++  useEffect(() => {
++    if (!autoAdvance) return;
++    const id = setTimeout(release, 10_000);
++    return () => clearTimeout(id);
++  }, [autoAdvance]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a later conversation in the room cannot confirm an abandoned answer
++  useEffect(() => {
++    if (!proposal || submitting) return;
++    const lock = AppState.addEventListener("change", (state) => {
++      if (state !== "active") setProposal(null);
++    });
++    const id = free
++      ? setTimeout(() => {
++          setProposal(null);
++          setNotice(c.expired);
++        }, 45_000)
++      : undefined;
++    return () => {
++      lock.remove();
++      clearTimeout(id);
++    };
++  }, [proposal, submitting, free]);
++  const readOnce = useRef<"waiting" | "done" | null>(null);
++  const startListening = useEffectEvent(() => {
++    desk.pin();
++    if (canAnswer) voice.read(text, true);
++    else voice.listen();
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the user's explicit conversation start can open the microphone before any reply
++  useEffect(() => {
++    if (desk.initialListen && free && canTalk && voice.isAvailable) startListening();
++  }, [desk.initialListen, free, canTalk, voice.isAvailable]);
++
++  const ready =
++    !item ||
++    (!hubTurnEnded(item.task.status) && item.task.status !== "question") ||
++    (detail?.ready && (!hubTurnEnded(item.task.status) || !!detail.reply));
++  const listenAfter =
++    canTalk && (conversation || (canAnswer && options.handsFree && voice.useLocal));
++  const readEvent = useEffectEvent(() => {
++    if (readOnce.current === "done" || !desk.autoRead || !free || desk.initialListen) return;
++    // A slow projection isn't the answer. Keep the event pending for the real text.
++    if (
++      conversation &&
++      !detail?.ready &&
++      item &&
++      (hubTurnEnded(item.task.status) || item.task.status === "question")
++    ) {
++      if (readOnce.current !== "waiting") voice.read(text);
++      readOnce.current = "waiting";
++      return;
++    }
++    readOnce.current = "done";
++    if (canAnswer || desk.pinned) desk.pin();
++    voice.read(
++      text,
++      listenAfter && voice.isAvailable,
++      canAnswer || desk.pinned ? undefined : desk.onLeave,
++    );
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for the detail projection to catch up with the shell before reading this exact run
++  useEffect(() => {
++    if (!desk.autoRead || !free || desk.initialListen || readOnce.current === "done") return;
++    if (readOnce.current === "waiting" && !detail?.ready) return;
++    if (ready && (!listenAfter || voice.isAvailable)) {
++      readEvent();
++      return;
++    }
++    const id = setTimeout(readEvent, detail?.ready ? 2_500 : 12_000);
++    return () => clearTimeout(id);
++  }, [
++    desk.autoRead,
++    desk.initialListen,
++    free,
++    ready,
++    detail?.ready,
++    listenAfter,
++    voice.isAvailable,
++  ]);
++
++  function say(message: string, wait = false) {
++    setNotice(message);
++    voice.read(message, wait);
++  }
++  function choose(next: HubProposal | null, listenAfter: boolean) {
++    if (!next || !item || !canAnswer) {
++      setProposal(null);
++      say(c.invalidAnswer);
++      return;
++    }
++    desk.pin();
++    setProposal(next);
++    const suffix = (demo ? c.demoScope : c.liveScope) + (listenAfter ? c.confirmPrompt : "");
++    setNotice("");
++    voice.read(
++      item.machine.label +
++        "，" +
++        (item.task.project || item.task.title) +
++        c.replyPrefix +
++        next.label +
++        "」" +
++        suffix,
++      listenAfter,
++    );
++  }
++  async function confirm() {
++    if (!item || !proposal || !canAnswer || attempted.current || submitting || !desk.active) return;
++    attempted.current = true;
++    setSubmitting(true);
++    voice.cancel();
++    const result = await desk.onSubmit(item.task, proposal).catch(() => "check" as const);
++    setSubmitting(false);
++    setProposal(null);
++    setDone(true);
++    if (result === "demo") return;
++    say(result === "sent" ? c.sent : result === "check" ? c.uncertain : c.stale);
++  }
++
++  function endConversation() {
++    voice.cancel();
++    setNotice("");
++    desk.endConversation();
++  }
++
++  async function converse(raw: string) {
++    if (sendingMessage.current || !item || !desk.active) return;
++    const intent = conversationIntent(raw, question);
++    if (intent.kind === "end") {
++      endConversation();
++      return;
++    }
++    if (intent.kind === "cancel") {
++      voice.cancel();
++      setNotice(c.cancelled);
++      return;
++    }
++    if (intent.kind === "repeat" || intent.kind === "brief") {
++      voice.read(intent.kind === "brief" ? brief(desk.machines) : text, canTalk);
++      return;
++    }
++    if (!canTalk) {
++      setNotice(c.conversationUnavailable);
++      return;
++    }
++    if (intent.kind !== "message" && intent.kind !== "answer") {
++      say(question ? c.invalidAnswer : c.tryAgain, true);
++      return;
++    }
++    sendingMessage.current = true;
++    setSubmitting(true);
++    setNotice(c.sending);
++    voice.cancel();
++    const phrase = intent.kind === "message" ? intent.text : intent.proposal.label;
++    const result = await (
++      intent.kind === "message"
++        ? desk.onMessage(item.task, intent.text)
++        : desk.onSubmit(item.task, intent.proposal)
++    ).catch(() => "check" as const);
++    sendingMessage.current = false;
++    setSubmitting(false);
++    if (result === "sent" || result === "demo") {
++      if (intent.kind === "answer") setDone(true);
++      desk.rememberMessage(phrase);
++      setNotice(c.conversationAwaiting);
++    } else {
++      say(result === "check" ? c.uncertain : c.stale);
++    }
++  }
++
++  function command(raw: string, spoken = true) {
++    if (submitting || !raw.trim() || !desk.active) return;
++    setTyped("");
++    if (conversation && !proposal) {
++      void converse(raw);
++      return;
++    }
++    const intent = parseHubSpeech(raw);
++    switch (intent.kind) {
++      case "cancel":
++        voice.cancel();
++        setProposal(null);
++        say(c.cancelled);
++        return;
++      case "repeat":
++        voice.read(text, spoken && canAnswer);
++        return;
++      case "brief":
++        voice.read(brief(desk.machines));
++        return;
++      case "confirm":
++        if (proposal && canAnswer) void confirm();
++        else say(c.noProposal);
++        return;
++      case "next":
++      case "previous":
++        if (spoken && desk.items.length <= 1) voice.read(text);
++        else desk.step(intent.kind === "next" ? 1 : -1, spoken);
++        return;
++      case "open":
++        if (item && desk.onOpen) desk.onOpen(item.task);
++        else say(c.selectTask);
++        return;
++      case "answer":
++      case "select":
++        choose(question ? proposeAnswer(question, intent) : null, spoken);
++        return;
++      case "followUp":
++        setProposal(null);
++        if (demo) {
++          say(c.demoDraft + intent.text + c.unsent);
++          return;
++        }
++        if (item && desk.onOpen && desk.onFollowUp?.(item.task, intent.text))
++          desk.onOpen(item.task);
++        else say(c.selectWritable);
++        return;
++      case "unknown":
++        setProposal(null);
++        say(c.unknown);
++    }
++  }
++
++  function panelFor(next: Panel) {
++    voice.cancel();
++    show(next);
++  }
++  const eligible = (next: WorkbenchItem) =>
++    canConverse(next) &&
++    !(next === item && next.task.status === "question" && detail?.ready && !canAnswer);
++  function beginConversation(next?: WorkbenchItem) {
++    voice.cancel();
++    if (!next || !eligible(next)) {
++      desk.startConversation();
++      return;
++    }
++    if (next === item) desk.pin();
++    void voice.authorizeConversation(() => desk.startConversation(next));
++  }
++  if (panel === "tasks" || panel === "chooseConversation")
++    return (
++      <TaskPicker
++        items={panel === "chooseConversation" ? desk.items.filter(eligible) : desk.items}
++        error={panel === "chooseConversation" ? voice.error : null}
++        machines={desk.machines}
++        conversation={panel === "chooseConversation"}
++        choose={
++          panel === "chooseConversation" ? (task) => task && beginConversation(task) : desk.choose
++        }
++        exit={() => show(null)}
++      />
++    );
++  if (panel === "sound")
++    return (
++      <SoundPanel desk={desk} voice={voice} beginConversation={() => beginConversation(item)} />
++    );
++  if (panel === "keyboard") {
++    const direct = conversation && !proposal;
++    const apply = () => {
++      show(null);
++      command(typed, false);
++    };
++    return (
++      <PanelFrame label={c.enterText} exit={() => show(null)}>
++        <AppTextInput
++          autoFocus
++          accessibilityLabel={c.commandInput}
++          placeholder={direct ? c.talkPlaceholder : c.inputExample}
++          value={typed}
++          onChangeText={setTyped}
++          returnKeyType="done"
++          onSubmitEditing={apply}
++          style={{
++            fontSize: 24,
++            color: p.ink,
++            backgroundColor: p.panel,
++            borderColor: p.edge,
++            minHeight: 70,
++          }}
++        />
++        <Action
++          primary
++          icon={IconCheck}
++          disabled={!typed.trim() || busy}
++          label={direct ? c.sendDirect : c.recognize}
++          onPress={apply}
++        />
++        <Text style={s.label}>
++          {direct
++            ? c.conversationHint
++            : proposal
++              ? c.sendHelp
++              : canAnswer
++                ? c.selectHelp
++                : c.speakHint}
++        </Text>
++      </PanelFrame>
++    );
++  }
++  const offer = !proposal && desk.items.some(eligible);
++  const startDirect = !conversation && offer && !recording && !voice.isBusy && voice.isAvailable;
++  const talkHint = !detail?.ready
++    ? c.conversationLoading
++    : !canTalk
++      ? c.conversationUnavailable
++      : recording
++        ? canAnswer
++          ? c.conversationQuestion
++          : c.conversationListening
++        : voice.speaking
++          ? c.readAndListen
++          : notice || c.conversationReady;
++  const hint =
++    voice.error ||
++    (conversation && !proposal
++      ? talkHint
++      : recording
++        ? proposal
++          ? c.sendHelp
++          : canAnswer
++            ? c.selectHelp
++            : c.speakHint
++        : voice.speaking
++          ? c.reading
++          : notice ||
++            (proposal
++              ? c.confirmHelp
++              : startDirect
++                ? c.conversationDisclosure
++                : compact && listeningForWake
++                  ? c.wakeActive
++                  : ""));
++  const idle = !item || !canAnswer;
++  const startInput = () => {
++    if (recording) {
++      voice.stop();
++      return;
++    }
++    if (!voice.isAvailable) {
++      panelFor("sound");
++      return;
++    }
++    desk.pin();
++    setNotice("");
++    voice.listen();
++  };
++  const readItem = () => {
++    setNotice("");
++    if (voice.speaking) voice.stopSpeech();
++    else voice.read(text, conversation && canTalk && !proposal);
++  };
++  const speakLabel = recording
++    ? c.finish
++    : voice.isBusy
++      ? c.processing
++      : !voice.isAvailable
++        ? c.voiceOptions
++        : proposal
++          ? c.listen
++          : canAnswer
++            ? c.replyNow
++            : c.listen;
++  const pad = compact ? 14 : wide ? 30 : 24;
++  return (
++    <View
++      style={{
++        flex: 1,
++        paddingHorizontal: pad,
++        paddingTop: compact ? 8 : 14,
++        paddingBottom: compact ? 12 : 20,
++        gap: compact ? 10 : 16,
++      }}
++      onLayout={(event) => {
++        const { width, height } = event.nativeEvent.layout;
++        const next = {
++          wide: width >= 850 && width > height,
++          compact: width < 520 || height < 490,
++          tall: height >= 800,
++          large: width >= 960 || height >= 960,
++        };
++        if (
++          next.wide !== wide ||
++          next.compact !== compact ||
++          next.tall !== tall ||
++          next.large !== large
++        )
++          resize(next);
++      }}
++    >
++      <DeskHeader
++        demo={demo}
++        compact={compact}
++        voiceStatus={
++          conversation
++            ? recording
++              ? c.conversationMic
++              : c.conversation
++            : listeningForWake
++              ? c.wakeActive
++              : ""
++        }
++        readBrief={
++          wide && item && !busy && (startDirect || conversation)
++            ? () => voice.read(brief(desk.machines), conversation && canTalk && !proposal)
++            : undefined
++        }
++        machines={desk.machines}
++        muted={!options.announce}
++        toggle={() => {
++          voice.cancel();
++          desk.changeOptions({ announce: !options.announce, handsFree: false });
++        }}
++        configure={() => panelFor("sound")}
++        exit={desk.onExit}
++      />
++      <ScrollView
++        style={s.grow}
++        showsVerticalScrollIndicator={false}
++        contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingVertical: 4 }}
++      >
++        <View style={{ flexGrow: 1, flexDirection: wide ? "row" : "column", gap: wide ? 30 : 16 }}>
++          <View style={{ flexGrow: 1, flexBasis: wide ? 0 : undefined, minWidth: 0 }}>
++            <FocusCard
++              desk={desk}
++              question={question}
++              compact={compact}
++              large={large}
++              canAnswer={canAnswer}
++              proposal={proposal}
++              disabled={busy}
++              sending={submitting}
++              pick={(index) =>
++                choose(question ? proposeAnswer(question, { kind: "select", index }) : null, false)
++              }
++              submit={() => void confirm()}
++              cancel={() => command(c.cancel)}
++              onType={() => panelFor("keyboard")}
++              onOpen={(task) => desk.onOpen?.(task)}
++            />
++          </View>
++          <TaskRail
++            machines={desk.machines}
++            items={desk.items}
++            current={item}
++            wide={wide}
++            tall={tall}
++            choose={desk.choose}
++            expand={() => panelFor("tasks")}
++            waiting={desk.waiting}
++            pinned={desk.pinned && !conversation && !proposal && !busy}
++          />
++        </View>
++      </ScrollView>
++      {hint ? (
++        <Text
++          accessibilityLiveRegion="polite"
++          numberOfLines={2}
++          style={[
++            s.label,
++            { textAlign: "center", color: voice.error ? p.warn : recording ? p.accent : p.mute },
++          ]}
++        >
++          {hint}
++        </Text>
++      ) : null}
++      <View style={[s.row, { gap: compact ? 8 : 14 }]}>
++        <Action
++          style={compact ? undefined : s.grow}
++          iconOnly={compact}
++          icon={voice.speaking ? IconPlayerStop : IconVolume}
++          label={
++            voice.speaking
++              ? c.stopReading
++              : item
++                ? canAnswer
++                  ? c.readQuestion
++                  : c.readCurrent
++                : c.readBrief
++          }
++          disabled={busy}
++          onPress={readItem}
++        />
++        <Action
++          primary
++          style={{ flex: compact ? 1 : 1.35 }}
++          icon={recording ? IconPlayerStop : IconMicrophone}
++          label={
++            startDirect
++              ? item && eligible(item)
++                ? c.conversation
++                : c.chooseConversation
++              : conversation && !recording && !voice.isBusy && !proposal
++                ? c.continueSpeaking
++                : speakLabel
++          }
++          onPress={() => {
++            if (startDirect) beginConversation(item);
++            else startInput();
++          }}
++          disabled={
++            submitting || (conversation && !canTalk && !recording) || (voice.isBusy && !recording)
++          }
++        />
++        {conversation ? (
++          <Action
++            iconOnly={compact}
++            style={compact ? undefined : s.grow}
++            label={c.endConversation}
++            icon={IconX}
++            tone={p.error}
++            onPress={endConversation}
++          />
++        ) : item || startDirect ? (
++          <Action
++            iconOnly={compact}
++            style={compact ? undefined : s.grow}
++            label={
++              startDirect && idle
++                ? c.voiceCommands
++                : idle || proposal || !voice.isAvailable
++                  ? c.readBrief
++                  : c.interactive
++            }
++            icon={IconWaveSine}
++            disabled={busy}
++            onPress={() => {
++              setNotice("");
++              if (startDirect && idle) startInput();
++              else if (idle || proposal || !voice.isAvailable) voice.read(brief(desk.machines));
++              else {
++                desk.pin();
++                voice.read(text, true);
++              }
++            }}
++          />
++        ) : null}
++        <Action
++          iconOnly
++          icon={IconKeyboard}
++          label={c.enterText}
++          disabled={busy}
++          onPress={() => panelFor("keyboard")}
++        />
++      </View>
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/HubScreen.tsx b/apps/mobile/src/features/hub/HubScreen.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c751aacba6c300023af0b2eb63ac9de21b856206
+--- /dev/null
++++ b/apps/mobile/src/features/hub/HubScreen.tsx
+@@ -0,0 +1,331 @@
++import { useNavigation } from "@react-navigation/native";
++import { useEffect, useRef, useState, useSyncExternalStore } from "react";
++import { AppState, Modal, StatusBar, View } from "react-native";
++import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
++import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
++import {
++  canConverse,
++  conversationTarget,
++  hubEventKey,
++  nextHubQueue,
++  workbenchFocus,
++  workbenchItems,
++  type HubMachine,
++  type HubProposal,
++  type HubTask,
++  type WorkbenchItem,
++} from "@t3tools/client-runtime/hub";
++
++import { uuidv4 } from "../../lib/uuid";
++import { useThreadListOnScreen } from "../../state/threads";
++import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
++import { openSettings } from "../settings/settings-navigation";
++import { HubConsole, type ConsoleProps } from "./HubConsole";
++import { demoDetail, demoMachines, type DemoReplies } from "./demo";
++import {
++  answerHubQuestion,
++  sendConversationTurn,
++  stageHubFollowUp,
++  useHubDetail,
++  useHubMachines,
++} from "./live";
++import { palette } from "./controls";
++
++type ModeProps = {
++  readonly demo: boolean;
++  readonly onMode: (mode: "live" | "demo") => void;
++  readonly onExit: () => void;
++};
++export type Panel = "tasks" | "sound" | "keyboard" | "chooseConversation" | null;
++export type DeskOptions = {
++  readonly announce: boolean;
++  readonly handsFree: boolean;
++  readonly wake: boolean;
++  readonly microphone: number;
++  readonly useHostVoice: boolean;
++};
++type SessionProps = ModeProps & {
++  readonly panel: Panel;
++  readonly show: (panel: Panel) => void;
++  readonly active: boolean;
++  readonly awake: boolean;
++};
++
++function observeActivity(change: () => void) {
++  const listener = AppState.addEventListener("change", change);
++  return () => listener.remove();
++}
++const foreground = () => AppState.currentState === "active";
++
++function useDeskAwake(active: boolean) {
++  const [awake, setAwake] = useState(false);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acquire a unique window lease only for this visible workbench and release even after a late native acknowledgement
++  useEffect(() => {
++    if (!active) return;
++    const tag = "workbench-" + uuidv4();
++    let stopped = false;
++    const activation = activateKeepAwakeAsync(tag);
++    void activation
++      .then(() => {
++        if (!stopped) setAwake(true);
++      })
++      .catch(() => {
++        if (!stopped) setAwake(false);
++      });
++    return () => {
++      stopped = true;
++      setAwake(false);
++      void activation.then(() => deactivateKeepAwake(tag)).catch(() => {});
++    };
++  }, [active]);
++  return active && awake;
++}
++
++function LiveFocus(props: ConsoleProps & { readonly item: WorkbenchItem }) {
++  const detail = useHubDetail(props.item.task);
++  return <HubConsole key={detail.question?.revision ?? "status"} {...props} detail={detail} />;
++}
++
++type BoardProps = SessionProps & {
++  readonly machines: readonly HubMachine[];
++  readonly onMessage: ConsoleProps["onMessage"];
++  readonly onSubmit: (
++    task: HubTask,
++    proposal: HubProposal,
++  ) => Promise<"sent" | "stale" | "check" | "demo">;
++  readonly sample?: string | null;
++  readonly sampleReplies?: DemoReplies;
++};
++
++type Conversation = {
++  readonly thread: string;
++  readonly startAt: string | null;
++  readonly lastMessage?: string;
++};
++
++function Board(props: BoardProps) {
++  const { machines, active, panel, demo, onExit, show } = props;
++  const navigation = useNavigation();
++  const select = useSelectWorkspaceDetail();
++  const [selected, setSelected] = useState<string | null>(null);
++  const [requestedRead, setRequestedRead] = useState<string | null>(null);
++  const [conversation, setConversation] = useState<Conversation | null>(null);
++  const [options, setOptions] = useState<DeskOptions>({
++    announce: true,
++    handsFree: false,
++    wake: false,
++    microphone: 0,
++    useHostVoice: false,
++  });
++  const [queue, setQueue] = useState<readonly string[]>([]);
++  const previous = useRef<readonly HubMachine[] | null>(null);
++  const items = workbenchItems(machines);
++  const notify = active && options.announce;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the first live snapshot after returning or unmuting is a baseline, never a backlog to speak
++  useEffect(() => {
++    const baseline = previous.current;
++    previous.current = notify ? machines : null;
++    if (notify && baseline) setQueue((current) => nextHubQueue(current, baseline, machines));
++    else setQueue((current) => (current.length ? [] : current));
++  }, [machines, notify]);
++
++  const target = active ? conversationTarget(items, conversation?.thread ?? null) : undefined;
++  // Dropping a disconnected target also disarms the microphone on reconnect.
++  if (conversation && !target) setConversation(null);
++  const normal = workbenchFocus(items, selected, notify ? queue : []);
++  const focus = target ?? normal.focus;
++  const manual = target ?? normal.manual;
++  const incoming = normal.incoming;
++  const key = focus ? hubEventKey(focus.task) : "brief";
++  const choose = (item: WorkbenchItem | null, read = false) => {
++    setConversation(null);
++    const event = item ? hubEventKey(item.task) : null;
++    setSelected(event);
++    setRequestedRead(read ? event : null);
++    setQueue((prev) => prev.filter((id) => id !== event && id !== key));
++    show(null);
++  };
++  const startConversation = (item?: WorkbenchItem) => {
++    if (!active) return;
++    if (!item || !canConverse(item)) {
++      show("chooseConversation");
++      return;
++    }
++    const event = hubEventKey(item.task);
++    setConversation({ thread: item.task.key, startAt: event });
++    setOptions((current) => ({ ...current, announce: true }));
++    setSelected(event);
++    setRequestedRead(null);
++    setQueue((prev) => prev.filter((id) => id !== event));
++    show(null);
++  };
++  const step = (delta: 1 | -1, read = false) => {
++    const i = focus ? items.indexOf(focus) : delta === 1 ? -1 : 0;
++    if (items.length) choose(items[(i + delta + items.length) % items.length] ?? null, read);
++  };
++
++  const common: ConsoleProps = {
++    ...props,
++    items,
++    item: focus,
++    options,
++    changeOptions: (patch) => {
++      if (patch.announce === false || patch.useHostVoice !== undefined) setConversation(null);
++      setOptions((current) => ({ ...current, ...patch }));
++    },
++    conversation: !!target,
++    startConversation,
++    initialListen: !!target && conversation?.startAt === key,
++    lastMessage: target ? conversation?.lastMessage : undefined,
++    rememberMessage: (text) =>
++      setConversation((current) =>
++        current && current.thread === target?.task.key
++          ? { ...current, lastMessage: text }
++          : current,
++      ),
++    endConversation: () => {
++      setConversation(null);
++      setSelected(focus ? key : null);
++      setQueue((prev) => prev.filter((id) => id !== key));
++    },
++    autoRead:
++      active &&
++      panel === null &&
++      (target ? queue.includes(key) : manual ? requestedRead === key : !!incoming && notify),
++    pinned: !!manual,
++    waiting: manual && incoming && manual !== incoming ? incoming : undefined,
++    pin: () => {
++      if (!focus) return;
++      setConversation((current) => (current?.startAt ? { ...current, startAt: null } : current));
++      setSelected(key);
++      setRequestedRead(null);
++      setQueue((prev) => (prev.includes(key) ? prev.filter((id) => id !== key) : prev));
++    },
++    step,
++    choose,
++    onLeave: () => choose(null),
++    onOpen: demo
++      ? undefined
++      : (task) => {
++          onExit();
++          select({
++            name: "Thread",
++            params: { environmentId: task.environmentId, threadId: task.threadId },
++          });
++        },
++    onFollowUp: demo ? undefined : stageHubFollowUp,
++    onVoiceSettings: () => {
++      onExit();
++      openSettings(navigation, "SettingsVoice");
++    },
++    onAdd: () => {
++      onExit();
++      openSettings(navigation, "SettingsEnvironmentNew");
++    },
++  };
++  const owner = (target ? "conversation/" : "board/") + key;
++  return focus && !demo ? (
++    <LiveFocus key={owner} {...common} item={focus} />
++  ) : (
++    <HubConsole
++      key={owner}
++      {...common}
++      detail={
++        focus
++          ? demoDetail(
++              focus.task,
++              props.sample ?? null,
++              props.sampleReplies?.[focus.task.key]?.text,
++            )
++          : undefined
++      }
++    />
++  );
++}
++
++function Demo(props: SessionProps) {
++  const [answer, setAnswer] = useState<string | null>(null);
++  const [replies, setReplies] = useState<DemoReplies>({});
++  return (
++    <Board
++      {...props}
++      sample={answer}
++      sampleReplies={replies}
++      machines={demoMachines(answer, replies)}
++      onMessage={async (task, text) => {
++        setReplies((prior) => ({
++          ...prior,
++          [task.key]: { turn: (prior[task.key]?.turn ?? 0) + 1, text },
++        }));
++        return "demo";
++      }}
++      onSubmit={async (_task, proposal) => {
++        setAnswer(proposal.label);
++        return "demo";
++      }}
++    />
++  );
++}
++
++function Live(props: SessionProps) {
++  useThreadListOnScreen(props.active);
++  const machines = useHubMachines();
++  return (
++    <Board
++      {...props}
++      machines={machines}
++      onSubmit={answerHubQuestion}
++      onMessage={sendConversationTurn}
++    />
++  );
++}
++
++function Surface(props: SessionProps) {
++  const { top, bottom, left, right } = useSafeAreaInsets();
++  return (
++    <View
++      accessibilityViewIsModal
++      style={{
++        flex: 1,
++        backgroundColor: palette.canvas,
++        paddingTop: top,
++        paddingBottom: bottom,
++        paddingLeft: left,
++        paddingRight: right,
++      }}
++    >
++      {props.demo ? <Demo {...props} /> : <Live {...props} />}
++    </View>
++  );
++}
++
++export default function HubScreen(props: ModeProps) {
++  const [panel, show] = useState<Panel>(null);
++  const active = useSyncExternalStore(observeActivity, foreground);
++  const awake = useDeskAwake(active);
++  return (
++    <Modal
++      transparent
++      visible
++      statusBarTranslucent
++      navigationBarTranslucent
++      animationType="fade"
++      onRequestClose={() => (panel ? show(null) : props.onExit())}
++    >
++      <StatusBar hidden />
++      <SafeAreaProvider style={{ flex: 1, backgroundColor: palette.canvas }}>
++        <Surface
++          {...props}
++          active={active}
++          awake={awake}
++          panel={panel}
++          show={show}
++          onMode={(mode) => {
++            show(null);
++            props.onMode(mode);
++          }}
++        />
++      </SafeAreaProvider>
++    </Modal>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/SoundPanel.tsx b/apps/mobile/src/features/hub/SoundPanel.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..981c1a625178c1216f0f3c29c6553df147d2a5e6
+--- /dev/null
++++ b/apps/mobile/src/features/hub/SoundPanel.tsx
+@@ -0,0 +1,292 @@
++import IconVolume from "@tabler/icons-react-native/IconVolume";
++import IconRefresh from "@tabler/icons-react-native/IconRefresh";
++import IconPlayerStop from "@tabler/icons-react-native/IconPlayerStop";
++import IconDeviceDesktop from "@tabler/icons-react-native/IconDeviceDesktop";
++import IconCheck from "@tabler/icons-react-native/IconCheck";
++import { useCallback, useEffect, useRef, useState } from "react";
++import { Pressable, useWindowDimensions, View } from "react-native";
++import { canConverse } from "@t3tools/client-runtime/hub";
++
++import { AppText as Text } from "../../components/ui/AppText";
++import { Action, palette as p, styles as s } from "./controls";
++import type { ConsoleProps } from "./HubConsole";
++import { allowVoice, offline, type DeskMic } from "./offline";
++import type { useHubVoice } from "./useHubVoice";
++import { PanelFrame } from "./WorkbenchLayout";
++import { hubCopy as c } from "./zh-CN";
++
++function Toggle(props: {
++  readonly title: string;
++  readonly hint: string;
++  readonly on: boolean;
++  readonly change: () => void;
++  readonly disabled?: boolean;
++}) {
++  return (
++    <Pressable
++      accessibilityRole="switch"
++      accessibilityLabel={props.title}
++      accessibilityHint={props.hint}
++      accessibilityState={{ checked: props.on, disabled: props.disabled }}
++      disabled={props.disabled}
++      onPress={props.change}
++      style={[
++        s.row,
++        s.separator,
++        { gap: 14, paddingVertical: 12, opacity: props.disabled ? 0.58 : 1 },
++      ]}
++    >
++      <View style={[s.grow, { gap: 6 }]}>
++        <Text style={s.headline}>{props.title}</Text>
++        <Text style={s.label}>{props.hint}</Text>
++      </View>
++      <View
++        pointerEvents="none"
++        importantForAccessibility="no-hide-descendants"
++        style={{
++          width: 54,
++          height: 32,
++          borderRadius: 20,
++          padding: 4,
++          backgroundColor: props.on ? p.accent : p.edge,
++          alignItems: props.on ? "flex-end" : "flex-start",
++        }}
++      >
++        <View
++          style={{
++            width: 24,
++            height: 24,
++            borderRadius: 12,
++            backgroundColor: props.on ? p.darkInk : p.mute,
++          }}
++        />
++      </View>
++    </Pressable>
++  );
++}
++
++export function SoundPanel({
++  desk,
++  voice,
++  beginConversation,
++}: {
++  readonly desk: ConsoleProps;
++  readonly voice: ReturnType<typeof useHubVoice>;
++  readonly beginConversation: () => void;
++}) {
++  const { options, changeOptions } = desk;
++  const { width, height } = useWindowDimensions();
++  const wide = width >= 900 && width > height;
++  const [mics, setMics] = useState<DeskMic[]>([]);
++  const [denied, setDenied] = useState(false);
++  const request = useRef(0);
++  const showMics = voice.useLocal && !!offline;
++  const refresh = useCallback(() => {
++    if (!showMics || !offline) return;
++    const id = ++request.current;
++    void offline
++      .inputs()
++      .then((inputs) => {
++        if (id === request.current) setMics(inputs);
++      })
++      .catch(() => {
++        if (id === request.current) setMics([]);
++      });
++  }, [showMics]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android input ids are transient, re-read them when the active voice source changes
++  useEffect(() => {
++    refresh();
++    return () => {
++      request.current++;
++    };
++  }, [refresh]);
++  const missing =
++    showMics && !!options.microphone && !mics.some((m) => m.id === options.microphone);
++  const busy = voice.isBusy;
++  const enable = (option: "handsFree" | "wake") => {
++    if (options[option]) {
++      changeOptions({ [option]: false });
++      return;
++    }
++    void allowVoice()
++      .then((granted) => {
++        setDenied(!granted);
++        if (granted)
++          changeOptions(option === "wake" ? { wake: true } : { announce: true, handsFree: true });
++      })
++      .catch(() => setDenied(true));
++  };
++  return (
++    <PanelFrame
++      label={c.controls}
++      wide={wide}
++      exit={() => {
++        voice.cancel();
++        desk.show(null);
++      }}
++    >
++      <View style={{ flexDirection: wide ? "row" : "column", gap: wide ? 40 : 16 }}>
++        <View style={[wide && s.grow, { gap: 8 }]}>
++          <View style={[s.row, { gap: 12 }]}>
++            <IconDeviceDesktop size={24} color={desk.awake ? p.accent : p.warn} />
++            <Text style={[s.label, s.grow, { color: desk.awake ? p.accent : p.warn }]}>
++              {desk.awake ? c.screenAwake : c.screenNormal}
++            </Text>
++          </View>
++          <Toggle
++            title={c.conversation}
++            hint={c.conversationHint}
++            on={desk.conversation}
++            disabled={
++              !desk.conversation &&
++              (busy || !voice.isAvailable || missing || !desk.items.some(canConverse))
++            }
++            change={() => {
++              if (desk.conversation) {
++                voice.cancel();
++                desk.endConversation();
++              } else beginConversation();
++            }}
++          />
++          <Toggle
++            title={c.announcements}
++            hint={c.soundHint}
++            on={options.announce}
++            change={() => changeOptions({ announce: !options.announce, handsFree: false })}
++          />
++          {showMics ? (
++            <>
++              {!desk.conversation ? (
++                <Toggle
++                  title={c.handsFree}
++                  hint={c.handsFreeHint}
++                  on={options.handsFree}
++                  disabled={!options.handsFree && (!voice.isAvailable || busy || missing)}
++                  change={() => enable("handsFree")}
++                />
++              ) : null}
++              <Toggle
++                title={c.wake}
++                hint={c.wakeHelp}
++                on={options.wake}
++                disabled={!options.wake && (!voice.isAvailable || busy || missing)}
++                change={() => enable("wake")}
++              />
++            </>
++          ) : null}
++          {denied ? <Text style={[s.label, { color: p.warn }]}>{c.micNotGranted}</Text> : null}
++        </View>
++        <View style={[wide && s.grow, { gap: 22 }]}>
++          <View style={{ gap: 8 }}>
++            <Text style={s.headline}>{voice.output}</Text>
++            <Text style={s.label}>{c.media}</Text>
++            <View style={s.wrap}>
++              <Action
++                small
++                active
++                icon={voice.speaking ? IconPlayerStop : IconVolume}
++                disabled={busy}
++                label={voice.speaking ? c.stopReading : c.trySpeech}
++                onPress={() => (voice.speaking ? voice.stopSpeech() : voice.read(c.greeting))}
++              />
++              {!desk.demo ? (
++                <Action
++                  small
++                  label={c.voiceSettings}
++                  onPress={desk.onVoiceSettings}
++                  disabled={busy}
++                />
++              ) : null}
++            </View>
++          </View>
++          <View style={{ gap: 12 }}>
++            <View style={s.row}>
++              <Text style={[s.headline, s.grow]}>{c.micInput}</Text>
++              {showMics ? (
++                <Action
++                  small
++                  icon={IconRefresh}
++                  label={c.refresh}
++                  disabled={busy}
++                  onPress={refresh}
++                />
++              ) : null}
++            </View>
++            <Text style={s.label}>{voice.input}</Text>
++            {showMics ? (
++              <>
++                <Text style={s.sub}>{c.microphoneHelp}</Text>
++                <View style={s.wrap}>
++                  {[{ id: 0, kind: "micDefault" as const }, ...mics].map((mic) => {
++                    const chosen = options.microphone === mic.id;
++                    const matches = mics.filter((other) => other.kind === mic.kind);
++                    const label =
++                      c[mic.kind] +
++                      (matches.length > 1
++                        ? " " + String(matches.findIndex((other) => other.id === mic.id) + 1)
++                        : "");
++                    return (
++                      <Action
++                        small
++                        key={mic.id}
++                        label={label}
++                        icon={chosen ? IconCheck : undefined}
++                        active={chosen}
++                        disabled={busy}
++                        onPress={() => changeOptions({ microphone: mic.id })}
++                      />
++                    );
++                  })}
++                </View>
++                {missing ? (
++                  <Text style={[s.label, { color: p.warn }]}>{c.micUnavailable}</Text>
++                ) : null}
++              </>
++            ) : null}
++            {voice.canSwitch ? (
++              <Action
++                small
++                label={c.switchInput}
++                disabled={busy}
++                onPress={() => {
++                  voice.cancel();
++                  changeOptions({
++                    useHostVoice: !options.useHostVoice,
++                    handsFree: false,
++                    wake: false,
++                  });
++                }}
++              />
++            ) : null}
++          </View>
++          {voice.error ? <Text style={[s.label, { color: p.error }]}>{voice.error}</Text> : null}
++        </View>
++      </View>
++      <View
++        style={{
++          flexDirection: wide ? "row" : "column",
++          alignItems: wide ? "center" : "stretch",
++          gap: wide ? 22 : 12,
++        }}
++      >
++        <Action
++          small={wide}
++          label={desk.demo ? c.returnLive : c.demoButton}
++          onPress={() => desk.onMode(desk.demo ? "live" : "demo")}
++          disabled={busy}
++        />
++        {desk.demo && voice.canTrial ? (
++          <>
++            <Text style={[s.label, wide && s.grow]}>{voice.report || c.trialHelp}</Text>
++            <Action
++              small
++              disabled={busy && !voice.trial}
++              label={voice.trial ? c.endTrial : c.trial}
++              onPress={voice.trial ? voice.endTrial : voice.runTrial}
++            />
++          </>
++        ) : null}
++      </View>
++    </PanelFrame>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/WorkbenchEntry.tsx b/apps/mobile/src/features/hub/WorkbenchEntry.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f96a10a7ef31b54ba405af7c3b41c70f5812387
+--- /dev/null
++++ b/apps/mobile/src/features/hub/WorkbenchEntry.tsx
+@@ -0,0 +1,57 @@
++import IconDeviceDesktop from "@tabler/icons-react-native/IconDeviceDesktop";
++import { lazy, Suspense, useState } from "react";
++import { Keyboard, Pressable } from "react-native";
++import { AppText } from "../../components/ui/AppText";
++import { useControlTheme } from "../../components/ui/useControlTheme";
++import { hubCopy } from "./zh-CN";
++
++const Screen = lazy(() => import("./HubScreen"));
++
++export function WorkbenchEntry({ compact = false }: { readonly compact?: boolean }) {
++  const [mode, setMode] = useState<"closed" | "demo" | "live">("closed");
++  const { colors } = useControlTheme();
++  const tint = colors["--color-header-foreground"];
++  const enter = (next: "demo" | "live") => {
++    Keyboard.dismiss();
++    setMode(next);
++  };
++  return (
++    <>
++      <Pressable
++        accessibilityRole="button"
++        accessibilityLabel={hubCopy.board}
++        accessibilityHint={hubCopy.entryHint}
++        onPress={() => enter("live")}
++        onLongPress={() => enter("demo")}
++        style={({ pressed }) => ({
++          minWidth: 48,
++          minHeight: compact ? 48 : 54,
++          paddingHorizontal: compact ? 6 : 20,
++          borderRadius: 28,
++          alignItems: "center",
++          justifyContent: "center",
++          flexDirection: "row",
++          gap: 8,
++          opacity: pressed ? 0.63 : 1,
++          backgroundColor: compact ? "transparent" : colors["--color-primary"],
++        })}
++      >
++        <IconDeviceDesktop
++          color={compact ? tint : colors["--color-primary-foreground"]}
++          size={compact ? 23 : 24}
++          strokeWidth={1.9}
++        />
++        {!compact ? (
++          <AppText className="text-primary-foreground" style={{ fontSize: 18, fontWeight: "600" }}>
++            {hubCopy.board}
++          </AppText>
++        ) : null}
++      </Pressable>
++      {mode !== "closed" ? (
++        <Suspense fallback={null}>
++          <Screen demo={mode === "demo"} onMode={enter} onExit={() => setMode("closed")} />
++        </Suspense>
++      ) : null}
++    </>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/WorkbenchLayout.tsx b/apps/mobile/src/features/hub/WorkbenchLayout.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e62e52f39a369696f3dfb5350c44e7f433d22184
+--- /dev/null
++++ b/apps/mobile/src/features/hub/WorkbenchLayout.tsx
+@@ -0,0 +1,340 @@
++import IconX from "@tabler/icons-react-native/IconX";
++import IconBell from "@tabler/icons-react-native/IconBell";
++import IconBellOff from "@tabler/icons-react-native/IconBellOff";
++import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
++import IconChevronRight from "@tabler/icons-react-native/IconChevronRight";
++import IconDeviceDesktop from "@tabler/icons-react-native/IconDeviceDesktop";
++import IconPlayerSkipForward from "@tabler/icons-react-native/IconPlayerSkipForward";
++import IconMicrophone from "@tabler/icons-react-native/IconMicrophone";
++import IconWaveSine from "@tabler/icons-react-native/IconWaveSine";
++import { useEffect, useState } from "react";
++import { Pressable, ScrollView, View } from "react-native";
++import type { HubMachine, WorkbenchItem } from "@t3tools/client-runtime/hub";
++import { AppText as Text } from "../../components/ui/AppText";
++import { Action, Indicator, labels, palette as p, styles as s, taskColor } from "./controls";
++import { hubCopy as c } from "./zh-CN";
++
++function Clock() {
++  const [now, setTime] = useState(() => new Date());
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- update on minute boundaries without running a per-frame timer
++  useEffect(() => {
++    const tick = setTimeout(() => setTime(new Date()), 60_000 - (now.getTime() % 60_000));
++    return () => clearTimeout(tick);
++  }, [now]);
++  return (
++    <Text
++      style={{
++        color: p.ink,
++        fontWeight: "600",
++        fontSize: 36,
++        letterSpacing: -1,
++        fontVariant: ["tabular-nums"],
++      }}
++    >
++      {String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0")}
++    </Text>
++  );
++}
++
++export function DeskHeader(props: {
++  readonly machines: readonly HubMachine[];
++  readonly compact: boolean;
++  readonly demo: boolean;
++  readonly muted: boolean;
++  readonly voiceStatus: string;
++  readonly readBrief?: () => void;
++  readonly toggle: () => void;
++  readonly configure: () => void;
++  readonly exit: () => void;
++}) {
++  const live = props.machines.filter((m) => m.state === "live").length;
++  return (
++    <View style={[s.row, { gap: props.compact ? 6 : 14 }]}>
++      {!props.compact ? <Clock /> : null}
++      <View style={[s.grow, { gap: 1 }]}>
++        <Text
++          accessibilityRole="header"
++          numberOfLines={1}
++          adjustsFontSizeToFit
++          minimumFontScale={0.8}
++          style={{ color: p.ink, fontSize: props.compact ? 14 : 17, fontWeight: "600" }}
++        >
++          {c.overline}
++        </Text>
++        <View style={[s.row, { gap: 7 }]}>
++          <Indicator color={props.demo ? p.warn : live > 0 ? p.accent : p.dim} />
++          <Text
++            numberOfLines={1}
++            style={{
++              flexShrink: 1,
++              color: props.demo ? p.warn : p.mute,
++              fontSize: props.compact ? 14 : 16,
++            }}
++          >
++            {props.demo
++              ? c.demoBadge
++              : live + "/" + props.machines.length + (props.compact ? "" : c.onlineCount)}
++          </Text>
++        </View>
++      </View>
++      {props.voiceStatus && !props.compact ? (
++        <View style={[s.row, { flexShrink: 1, gap: 6 }]}>
++          <IconMicrophone color={p.accent} size={23} />
++          <Text style={[s.label, { flexShrink: 1, color: p.accent }]} numberOfLines={1}>
++            {props.voiceStatus}
++          </Text>
++        </View>
++      ) : null}
++      {props.readBrief && !props.compact ? (
++        <Action small icon={IconWaveSine} label={c.readBrief} onPress={props.readBrief} />
++      ) : null}
++      <Action
++        small
++        icon={props.muted ? IconBellOff : IconBell}
++        iconOnly
++        label={props.muted ? c.soundOn : c.soundOff}
++        active={!props.muted}
++        onPress={props.toggle}
++      />
++      <Action
++        small
++        iconOnly
++        label={c.controls}
++        icon={IconAdjustmentsHorizontal}
++        onPress={props.configure}
++      />
++      <Action small iconOnly label={c.exit} icon={IconX} onPress={props.exit} />
++    </View>
++  );
++}
++
++function Count(props: { readonly count: number; readonly title: string; readonly color: string }) {
++  return (
++    <View style={[s.row, s.grow, { alignItems: "baseline", gap: 8 }]}>
++      <Text
++        style={{
++          fontSize: 39,
++          fontWeight: "700",
++          color: props.count ? props.color : p.mute,
++          fontVariant: ["tabular-nums"],
++        }}
++      >
++        {props.count}
++      </Text>
++      <Text numberOfLines={1} style={[s.sub, { fontSize: 17 }]}>
++        {props.title}
++      </Text>
++    </View>
++  );
++}
++
++export function TaskRow({
++  item,
++  open,
++}: {
++  readonly item: WorkbenchItem;
++  readonly open: () => void;
++}) {
++  const { task, machine } = item;
++  const color = taskColor(task.status);
++  return (
++    <Pressable
++      accessibilityRole="button"
++      onPress={open}
++      style={({ pressed }) => [
++        s.row,
++        s.separator,
++        { paddingVertical: 13, opacity: pressed ? 0.65 : 1 },
++      ]}
++    >
++      <View style={[s.grow, { gap: 5 }]}>
++        <View style={[s.row, { gap: 8 }]}>
++          <Indicator color={color} />
++          <Text style={{ color, fontSize: 16, fontWeight: "600" }}>{labels[task.status]}</Text>
++          <Text style={[s.sub, s.grow]} numberOfLines={1}>
++            {[machine.label, task.project].filter(Boolean).join(" · ")}
++          </Text>
++        </View>
++        <Text
++          style={{ color: p.ink, fontSize: 20, lineHeight: 28, fontWeight: "600" }}
++          numberOfLines={1}
++        >
++          {task.title || c.unnamed}
++        </Text>
++      </View>
++      <IconChevronRight size={22} color={p.dim} />
++    </Pressable>
++  );
++}
++
++export function TaskRail(props: {
++  readonly machines: readonly HubMachine[];
++  readonly items: readonly WorkbenchItem[];
++  readonly current?: WorkbenchItem;
++  readonly choose: (item: WorkbenchItem | null) => void;
++  readonly expand: () => void;
++  readonly wide: boolean;
++  readonly tall: boolean;
++  readonly waiting?: WorkbenchItem;
++  readonly pinned: boolean;
++}) {
++  const others = props.items.filter((row) => row !== props.current);
++  const pending = props.machines.reduce(
++    (count, m) => (m.state === "live" ? count + m.pending : count),
++    0,
++  );
++  const working = props.machines.reduce(
++    (count, m) => (m.state === "live" ? count + m.working : count),
++    0,
++  );
++  return (
++    <View style={{ flexBasis: props.wide ? "33%" : undefined, gap: 6, justifyContent: "center" }}>
++      <View style={[s.row, { gap: 10, paddingBottom: 5 }]}>
++        <Count count={pending} title={c.pending} color={p.warn} />
++        <View style={{ height: 30, width: 1, backgroundColor: p.edge, marginRight: 6 }} />
++        <Count count={working} title={c.working} color={p.blue} />
++      </View>
++      <View style={[s.row, s.separator, { justifyContent: "space-between", minHeight: 52 }]}>
++        {props.pinned && !props.waiting ? (
++          <Pressable
++            accessibilityRole="button"
++            onPress={() => props.choose(null)}
++            style={[s.row, { minHeight: 48 }]}
++          >
++            <Text style={[s.label, { color: p.accent }]}>{c.resume}</Text>
++          </Pressable>
++        ) : (
++          <Text style={[s.label, { fontWeight: "600" }]}>
++            {props.current ? c.activity : c.latest}
++          </Text>
++        )}
++        <Pressable
++          accessibilityRole="button"
++          onPress={props.expand}
++          style={[s.row, { minHeight: 48, gap: 4 }]}
++        >
++          <Text style={[s.label, { color: p.accent }]}>{c.more}</Text>
++          <IconChevronRight size={19} color={p.accent} />
++        </Pressable>
++      </View>
++      {props.waiting ? (
++        <Action
++          small
++          icon={IconPlayerSkipForward}
++          label={c.nextAlert}
++          active
++          onPress={() => props.choose(null)}
++        />
++      ) : null}
++      {!others.length ? (
++        <View style={{ gap: 12, paddingVertical: 15 }}>
++          {props.machines.slice(0, 2).map((m) => (
++            <View key={m.environmentId} style={s.row}>
++              <IconDeviceDesktop size={23} color={m.state === "live" ? p.accent : p.mute} />
++              <Text style={[s.label, s.grow]} numberOfLines={1}>
++                {m.label}
++              </Text>
++              <Text style={s.sub}>
++                {m.state === "live"
++                  ? m.canOperate
++                    ? c.online
++                    : c.viewOnly
++                  : m.state === "syncing"
++                    ? c.syncing
++                    : c.offline}
++              </Text>
++            </View>
++          ))}
++        </View>
++      ) : (
++        <View>
++          {others.slice(0, props.tall ? 3 : 2).map((item) => (
++            <TaskRow key={item.task.key} item={item} open={() => props.choose(item)} />
++          ))}
++        </View>
++      )}
++    </View>
++  );
++}
++
++export function PanelFrame(props: {
++  readonly label: string;
++  readonly wide?: boolean;
++  readonly exit: () => void;
++  readonly children: React.ReactNode;
++}) {
++  return (
++    <View
++      style={{ flex: 1, backgroundColor: p.canvas, paddingHorizontal: 22, paddingVertical: 12 }}
++    >
++      <View style={[s.row, { paddingBottom: 10, justifyContent: "space-between" }]}>
++        <Text accessibilityRole="header" style={[s.headline, { fontSize: 27 }]}>
++          {props.label}
++        </Text>
++        <Action icon={IconX} iconOnly small label={c.back} onPress={props.exit} />
++      </View>
++      <ScrollView
++        keyboardShouldPersistTaps="handled"
++        contentContainerStyle={{
++          width: "100%",
++          maxWidth: props.wide ? 1100 : 880,
++          alignSelf: "center",
++          gap: 16,
++          paddingBottom: 28,
++        }}
++      >
++        {props.children}
++      </ScrollView>
++    </View>
++  );
++}
++
++export function TaskPicker(props: {
++  readonly conversation: boolean;
++  readonly error: string | null;
++  readonly items: readonly WorkbenchItem[];
++  readonly machines: readonly HubMachine[];
++  readonly choose: (item: WorkbenchItem | null) => void;
++  readonly exit: () => void;
++}) {
++  const [filter, setFilter] = useState<string | null>(null);
++  const [limit, setLimit] = useState(24);
++  const rows = props.items.filter((row) => !filter || row.machine.environmentId === filter);
++  return (
++    <PanelFrame label={props.conversation ? c.chooseConversation : c.more} exit={props.exit}>
++      {props.conversation ? <Text style={s.label}>{c.selectAndTalk}</Text> : null}
++      {props.error ? <Text style={[s.label, { color: p.warn }]}>{props.error}</Text> : null}
++      <View style={s.wrap}>
++        <Action small label={c.allHosts} active={!filter} onPress={() => setFilter(null)} />
++        {props.machines.map((m) => (
++          <Action
++            key={m.environmentId}
++            small
++            label={
++              m.label +
++              " · " +
++              (m.state !== "live"
++                ? m.state === "offline"
++                  ? c.offline
++                  : c.syncing
++                : m.canOperate
++                  ? c.online
++                  : c.viewOnly)
++            }
++            active={filter === m.environmentId}
++            onPress={() => setFilter(m.environmentId)}
++          />
++        ))}
++      </View>
++      <View>
++        {rows.slice(0, limit).map((item) => (
++          <TaskRow key={item.task.key} item={item} open={() => props.choose(item)} />
++        ))}
++      </View>
++      {!rows.length ? <Text style={s.label}>{c.empty}</Text> : null}
++      {rows.length > limit ? (
++        <Action small label={c.showMore} onPress={() => setLimit(limit + 24)} />
++      ) : null}
++    </PanelFrame>
++  );
++}
+diff --git a/apps/mobile/src/features/hub/controls.tsx b/apps/mobile/src/features/hub/controls.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..65ff3de504efc9d9dc6aa042de53f37b3275163d
+--- /dev/null
++++ b/apps/mobile/src/features/hub/controls.tsx
+@@ -0,0 +1,139 @@
++import type { Icon } from "@tabler/icons-react-native";
++import type { HubMachine, HubStatus } from "@t3tools/client-runtime/hub";
++import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
++import { AppText as Text } from "../../components/ui/AppText";
++import { hubCopy as c } from "./zh-CN";
++
++export const palette = {
++  canvas: "#0B1017",
++  panel: "#151D27",
++  edge: "#2A3541",
++  tint: "#20312F",
++  ink: "#F4F7FA",
++  mute: "#ABBBCC",
++  dim: "#8B9BAD",
++  accent: "#90F1CF",
++  darkInk: "#0C2925",
++  warn: "#FFD085",
++  error: "#FF9A92",
++  blue: "#93BAFF",
++  soft: "#222E3B",
++  purple: "#BEB5FF",
++} as const;
++
++export const labels: Record<HubStatus, string> = {
++  question: c.question,
++  approval: c.approval,
++  attention: c.attention,
++  working: c.working,
++  completed: c.completed,
++  failed: c.failed,
++  interrupted: c.interrupted,
++  cancelled: c.taskCancelled,
++  rolled_back: c.rolledBack,
++  idle: c.idle,
++};
++
++export function taskColor(status: HubStatus) {
++  switch (status) {
++    case "question":
++    case "approval":
++    case "attention":
++      return palette.warn;
++    case "failed":
++    case "interrupted":
++      return palette.error;
++    case "working":
++      return palette.blue;
++    case "completed":
++      return palette.accent;
++    default:
++      return palette.mute;
++  }
++}
++
++export function brief(machines: readonly HubMachine[]) {
++  if (!machines.length) return c.unpaired;
++  return machines
++    .map((m) => {
++      if (m.state !== "live")
++        return m.label + (m.state === "offline" ? c.offlineSummary : c.syncingSummary);
++      return m.label + "，" + m.pending + c.pendingSuffix + m.working + c.workingSuffix;
++    })
++    .join("");
++}
++
++export function Action(props: {
++  readonly label: string;
++  readonly onPress: () => void;
++  readonly icon?: Icon;
++  readonly iconOnly?: boolean;
++  readonly primary?: boolean;
++  readonly active?: boolean;
++  readonly disabled?: boolean;
++  readonly small?: boolean;
++  readonly style?: ViewStyle;
++  readonly tone?: string;
++}) {
++  const IconView = props.icon;
++  const color = props.primary
++    ? palette.darkInk
++    : (props.tone ?? (props.active ? palette.accent : palette.ink));
++  return (
++    <Pressable
++      accessibilityRole="button"
++      accessibilityLabel={props.label}
++      disabled={props.disabled}
++      accessibilityState={{ disabled: !!props.disabled }}
++      onPress={props.onPress}
++      style={({ pressed }) => [
++        styles.action,
++        {
++          minHeight: props.small ? 50 : 68,
++          minWidth: props.small ? 50 : 62,
++          paddingHorizontal: props.iconOnly ? 0 : props.small ? 14 : 20,
++          backgroundColor: props.primary
++            ? palette.accent
++            : props.active
++              ? palette.tint
++              : palette.soft,
++          opacity: props.disabled ? 0.45 : pressed ? 0.7 : 1,
++        },
++        props.style,
++      ]}
++    >
++      {IconView ? <IconView size={props.small ? 24 : 29} strokeWidth={2.05} color={color} /> : null}
++      {!props.iconOnly ? (
++        <Text
++          numberOfLines={1}
++          adjustsFontSizeToFit
++          minimumFontScale={0.77}
++          style={{ color, fontSize: props.small ? 17 : 22, fontWeight: "700", flexShrink: 1 }}
++        >
++          {props.label}
++        </Text>
++      ) : null}
++    </Pressable>
++  );
++}
++
++export function Indicator({ color }: { readonly color: string }) {
++  return <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: color }} />;
++}
++
++export const styles = StyleSheet.create({
++  row: { flexDirection: "row", alignItems: "center", gap: 10 },
++  grow: { flex: 1, minWidth: 0 },
++  wrap: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
++  label: { fontSize: 18, lineHeight: 26, color: palette.mute, fontWeight: "500" },
++  sub: { fontSize: 16, lineHeight: 23, color: palette.mute },
++  headline: { fontSize: 23, lineHeight: 32, color: palette.ink, fontWeight: "700" },
++  action: {
++    borderRadius: 22,
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "center",
++    gap: 10,
++  },
++  separator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.edge },
++});
+diff --git a/apps/mobile/src/features/hub/demo.ts b/apps/mobile/src/features/hub/demo.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc52426f1ae324da2c7d6bdec6731ebe8bf7faf1
+--- /dev/null
++++ b/apps/mobile/src/features/hub/demo.ts
+@@ -0,0 +1,123 @@
++import { hubCopy } from "./zh-CN";
++import { EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import {
++  ordinaryQuestion,
++  type HubMachine,
++  type HubStatus,
++  type HubTask,
++} from "@t3tools/client-runtime/hub";
++
++const demoRequest = RuntimeRequestId.make("demo-choose-layout");
++
++function demoTask(
++  host: string,
++  id: string,
++  title: string,
++  project: string,
++  status: HubStatus,
++): HubTask {
++  return {
++    key: "demo/" + host + "/" + id,
++    environmentId: EnvironmentId.make(host),
++    threadId: ThreadId.make(id),
++    runId: RunId.make("demo-run-" + id),
++    requestId: status === "question" ? demoRequest : null,
++    title,
++    project,
++    status,
++    updatedAt: "",
++  };
++}
++
++export type DemoReplies = Readonly<Record<string, { turn: number; text: string }>>;
++
++export function demoMachines(
++  answer: string | null,
++  replies: DemoReplies = {},
++): readonly HubMachine[] {
++  const hosts: HubMachine[] = [
++    {
++      environmentId: EnvironmentId.make("demo-a"),
++      label: hubCopy.study,
++      canOperate: true,
++      state: "live",
++      pending: answer ? 0 : 1,
++      working: 1,
++      tasks: [
++        demoTask(
++          "demo-a",
++          "home",
++          hubCopy.sampleQuestion,
++          hubCopy.product,
++          answer ? "completed" : "question",
++        ),
++        demoTask("demo-a", "case", hubCopy.sampleWork, hubCopy.sampleDesign, "working"),
++      ],
++    },
++    {
++      environmentId: EnvironmentId.make("demo-b"),
++      label: hubCopy.studio,
++      canOperate: false,
++      state: "live",
++      pending: 1,
++      working: 0,
++      tasks: [
++        demoTask("demo-b", "approval", hubCopy.sampleApproval, hubCopy.sampleProject, "approval"),
++        demoTask("demo-b", "home", hubCopy.sampleReport, hubCopy.product, "completed"),
++      ],
++    },
++  ];
++  return hosts.map((host) => {
++    const tasks = host.tasks.map((task) => {
++      const reply = replies[task.key];
++      return reply
++        ? {
++            ...task,
++            runId: RunId.make("demo-follow-" + String(reply.turn)),
++            requestId: null,
++            status: "completed" as const,
++          }
++        : task;
++    });
++    return { ...host, tasks, working: tasks.filter((task) => task.status === "working").length };
++  });
++}
++
++export function demoDetail(task: HubTask, answer: string | null, followUp?: string) {
++  const question = ordinaryQuestion(task, {
++    approvals: [],
++    userInputs: [
++      {
++        requestId: demoRequest,
++        createdAt: "demo",
++        responseCapability: "live",
++        dismissible: false,
++        questions: [
++          {
++            id: "layout",
++            header: hubCopy.layout,
++            question: hubCopy.sampleQuestion,
++            multiSelect: false,
++            allowCustomAnswer: true,
++            options: [
++              { label: hubCopy.portrait, description: hubCopy.narrow },
++              { label: hubCopy.landscape, description: hubCopy.sideBySide },
++            ],
++          },
++        ],
++      },
++    ],
++  });
++  return {
++    question,
++    live: true,
++    ready: true,
++    reply: followUp
++      ? hubCopy.demoSpoken + followUp + "。" + hubCopy.demoOnly
++      : task.status !== "completed"
++        ? ""
++        : task.environmentId === "demo-a"
++          ? hubCopy.demoSelection + (answer ?? "") + hubCopy.demoResult
++          : hubCopy.sampleResult,
++  };
++}
+diff --git a/apps/mobile/src/features/hub/live.ts b/apps/mobile/src/features/hub/live.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..57cdc90d7c67290abf68022f1fbcba59217cf1e8
+--- /dev/null
++++ b/apps/mobile/src/features/hub/live.ts
+@@ -0,0 +1,184 @@
++import { useAtomValue } from "@effect/atom-react";
++import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
++import { MessageId } from "@t3tools/contracts/baseSchemas";
++import type { ScopedThreadRef } from "@t3tools/contracts/environment";
++import {
++  buildHubBoard,
++  checkedAnswer,
++  hubEventKey,
++  conversationTurn,
++  hubDetailCurrent,
++  hubTurnReport,
++  ordinaryQuestion,
++  type HubMachine,
++  type HubProposal,
++  type HubSource,
++  type HubTask,
++} from "@t3tools/client-runtime/hub";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import { sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
++import { AppState } from "react-native";
++import * as Atom from "effect/reactivity/Atom";
++import * as Option from "effect/Option";
++
++import { scopedThreadKey } from "../../lib/scopedEntities";
++import { uuidv4 } from "../../lib/uuid";
++import { appAtomRegistry } from "../../state/atom-registry";
++import { useProjects, useNavigationThreadShells, readThreadShell } from "../../state/entities";
++import { environmentSession, sessionHasScope } from "../../state/session";
++import { environmentShell } from "../../state/shell";
++import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
++import { workspaceConnections } from "../../state/workspace";
++import { applyLinkedPromptToThreadDraft } from "../prompt-links/prompt-link-actions";
++import { describeTurn } from "./spokenTurn";
++
++const hubSources = Atom.make((get): readonly HubSource[] =>
++  get(workspaceConnections.environmentsAtom)
++    .filter((host) => host.isEnabled)
++    .map((host) => {
++      const environmentId = host.environmentId;
++      const shell = get(environmentShell.stateValueAtom(environmentId));
++      const ready = shell.status === "live" && Option.isNone(shell.error);
++      const state =
++        host.connectionState === "connected"
++          ? ready
++            ? "live"
++            : "syncing"
++          : host.connectionState === "connecting" || host.connectionState === "reconnecting"
++            ? "syncing"
++            : "offline";
++      return {
++        environmentId,
++        label: host.environmentLabel,
++        state,
++        canOperate:
++          state === "live" &&
++          sessionHasScope(
++            get(environmentSession.sessionStateAtom(environmentId)),
++            AuthOrchestrationOperateScope,
++          ),
++      };
++    }),
++).pipe(Atom.withLabel("mobile:hub-sources"));
++
++export function useHubMachines(): readonly HubMachine[] {
++  const sources = useAtomValue(hubSources);
++  const threads = useNavigationThreadShells();
++  const projects = useProjects();
++  return buildHubBoard(sources, threads, projects);
++}
++
++function refFor(task: HubTask): ScopedThreadRef {
++  return { environmentId: task.environmentId, threadId: task.threadId };
++}
++
++// Only the explicitly selected task owns a detail subscription. All other rows use the shell.
++export function useHubDetail(task: HubTask) {
++  const ref = refFor(task);
++  const synced = useAtomValue(environmentThreadDetails.statusAtom(ref)) === "live";
++  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
++  const reply = useAtomValue(environmentThreadDetails.threadAtom(ref), (thread) =>
++    thread && hubDetailCurrent(task, thread)
++      ? describeTurn(hubTurnReport(task, thread.projection))
++      : null,
++  );
++  const live = synced && reply !== null;
++  return {
++    live,
++    ready:
++      live &&
++      (task.status !== "question" ||
++        !!requests?.userInputs.some((q) => q.requestId === task.requestId)),
++    question: live ? ordinaryQuestion(task, requests) : null,
++    reply: live ? (reply ?? "") : "",
++  };
++}
++
++function currentTask(task: HubTask) {
++  const ref = refFor(task);
++  const source = appAtomRegistry
++    .get(hubSources)
++    .find((host) => host.environmentId === ref.environmentId);
++  if (
++    AppState.currentState !== "active" ||
++    source?.state !== "live" ||
++    !source.canOperate ||
++    appAtomRegistry.get(environmentThreadDetails.statusAtom(ref)) !== "live"
++  )
++    return null;
++  const shell = readThreadShell(ref);
++  const fresh = shell && buildHubBoard([source], [shell], [])[0]?.tasks[0];
++  return fresh &&
++    !fresh.readOnly &&
++    hubEventKey(fresh) === hubEventKey(task) &&
++    hubDetailCurrent(task, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref)))
++    ? fresh
++    : null;
++}
++
++// A voice turn is sent once while this thread is visible. It must never be replayed
++// by the mobile outbox after reconnecting, nor overwrite a draft from the normal UI.
++export async function sendConversationTurn(task: HubTask, text: string) {
++  const fresh = currentTask(task);
++  if (!fresh) return "stale";
++  const ref = refFor(fresh);
++  const shell = readThreadShell(ref);
++  const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
++  if (!shell || !detail) return "stale";
++  const input = conversationTurn(
++    fresh,
++    shell,
++    detail,
++    appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(ref)),
++    text,
++    MessageId.make(uuidv4()),
++  );
++  if (!input) return "stale";
++  const result = await runAtomCommand(
++    appAtomRegistry,
++    threadEnvironment.startTurn,
++    { environmentId: fresh.environmentId, input },
++    { reportFailure: false },
++  );
++  return result._tag === "Success" ? "sent" : "check";
++}
++
++// A lost acknowledgement must not lead to an automatic retry after leaving and re-opening Home.
++const attempted = new Set<string>();
++
++export async function answerHubQuestion(task: HubTask, proposal: HubProposal) {
++  const fresh = currentTask(task);
++  if (!fresh || !fresh.requestId) return "stale";
++  const key = JSON.stringify([fresh.key, fresh.requestId]);
++  if (attempted.has(key)) return "check";
++  const question = ordinaryQuestion(
++    fresh,
++    appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(refFor(fresh))),
++  );
++  const answers = checkedAnswer(question, proposal);
++  if (!answers) return "stale";
++  attempted.add(key);
++  try {
++    const result = await runAtomCommand(
++      appAtomRegistry,
++      threadEnvironment.respondToUserInput,
++      {
++        environmentId: fresh.environmentId,
++        input: { threadId: fresh.threadId, requestId: fresh.requestId, answers },
++      },
++      { reportFailure: false },
++    );
++    return result._tag === "Success" ? "sent" : "check";
++  } catch {
++    return "check";
++  }
++}
++
++export function stageHubFollowUp(task: HubTask, text: string) {
++  const fresh = currentTask(task);
++  if (!fresh || fresh.requestId || fresh.status === "attention" || !text.trim()) return false;
++  const prompt = sanitizeLinkedPrompt(text);
++  if (!prompt.text) return false;
++  void applyLinkedPromptToThreadDraft(scopedThreadKey(fresh.environmentId, fresh.threadId), prompt);
++  return true;
++}
+diff --git a/apps/mobile/src/features/hub/narrator.ts b/apps/mobile/src/features/hub/narrator.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..212c24736a5550c43a47c4710c592e7b27d9c36b
+--- /dev/null
++++ b/apps/mobile/src/features/hub/narrator.ts
+@@ -0,0 +1,43 @@
++import { DEFAULT_READ_ALOUD_SETTINGS, type ReadAloudSettings } from "@t3tools/contracts/readAloud";
++import { readAloudController } from "../read-aloud/playback";
++
++// Host synthesis is opt-in. Demo text and unconfigured clients always use Android.
++// The Hub does not silently send a task from its board to a hosted speech API.
++export function hubReadSettings(
++  saved: ReadAloudSettings,
++  localHostReady: boolean,
++): ReadAloudSettings {
++  if (localHostReady && saved.provider === "local" && saved.environmentId) {
++    return { ...saved, backgroundPlayback: false, skipCodeBlocks: true };
++  }
++  const settings = saved.provider === "system" ? saved : DEFAULT_READ_ALOUD_SETTINGS;
++  return {
++    ...settings,
++    provider: "system",
++    language: settings.language === "auto" ? "zh-CN" : settings.language,
++    backgroundPlayback: false,
++    skipCodeBlocks: true,
++  };
++}
++
++export function stopNarration(id: string) {
++  if (readAloudController.getSnapshot().id === id) readAloudController.stop();
++}
++
++export async function narrate(id: string, text: string, settings: ReadAloudSettings) {
++  let played = false;
++  const unsubscribe = readAloudController.subscribe(() => {
++    const state = readAloudController.getSnapshot();
++    if (state.id === id && state.status === "playing") played = true;
++  });
++  try {
++    await readAloudController.start(id, text, settings);
++    const state = readAloudController.getSnapshot();
++    if (state.id === id && state.status === "error") return "error";
++    return played && state.status === "idle" ? "done" : "interrupted";
++  } catch {
++    return "error";
++  } finally {
++    unsubscribe();
++  }
++}
+diff --git a/apps/mobile/src/features/hub/offline.ts b/apps/mobile/src/features/hub/offline.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..192d3202115ef07140592fd6578b6934942d2703
+--- /dev/null
++++ b/apps/mobile/src/features/hub/offline.ts
+@@ -0,0 +1,33 @@
++import { PermissionsAndroid, Platform, TurboModuleRegistry, type TurboModule } from "react-native";
++
++export type DeskMic = {
++  readonly id: number;
++  readonly kind: "micInternal" | "micUsb" | "micWired" | "micBluetooth" | "micExternal";
++};
++interface OfflineVoice extends TurboModule {
++  prepare(): Promise<boolean>;
++  inputs(): Promise<DeskMic[]>;
++  listen(device: number): Promise<string>;
++  listenConversation(device: number): Promise<string>;
++  waitForWake(device: number): Promise<boolean>;
++  cancelWake(): void;
++  finish(): void;
++  cancel(): void;
++  startTrial(): Promise<string>;
++  endTrial(): void;
++}
++
++export const offline =
++  Platform.OS === "android" ? TurboModuleRegistry.get<OfflineVoice>("HubOfflineVoice") : null;
++
++export async function allowVoice(trial = false) {
++  const mic = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
++  const notifications = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
++  const granted = PermissionsAndroid.RESULTS.GRANTED;
++  if (trial && Number(Platform.Version) >= 33 && !(await PermissionsAndroid.check(notifications))) {
++    if ((await PermissionsAndroid.request(notifications)) !== granted) return false;
++  }
++  return (
++    (await PermissionsAndroid.check(mic)) || (await PermissionsAndroid.request(mic)) === granted
++  );
++}
+diff --git a/apps/mobile/src/features/hub/spokenTurn.ts b/apps/mobile/src/features/hub/spokenTurn.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c21dda9566d257f6cd39bb7680a8f84232ee0d29
+--- /dev/null
++++ b/apps/mobile/src/features/hub/spokenTurn.ts
+@@ -0,0 +1,84 @@
++import {
++  hubTurnEnded,
++  type hubTurnReport,
++  type HubMachine,
++  type HubQuestion,
++  type WorkbenchItem,
++} from "@t3tools/client-runtime/hub";
++import { brief, labels } from "./controls";
++import { hubCopy as c } from "./zh-CN";
++
++export function describeTurn(report: ReturnType<typeof hubTurnReport>): string {
++  if (!report) return "";
++  if (report.final) return report.final;
++  const notes: string[] = [];
++  const clean = (text: string) => text.replace(/[.。]+$/u, "");
++  if (report.progress) notes.push(c.lastProgress + clean(report.progress));
++  const steps = report.completedSteps.map(clean).filter((step) => !report.progress.includes(step));
++  if (steps.length) notes.push(c.finishedSteps + steps.slice(-3).join("，"));
++  if (report.files.length) {
++    const names = report.files
++      .slice(0, 3)
++      .map((path) => path.split(/[/\\]/u).pop())
++      .join("、");
++    notes.push(c.changedFiles + names + (report.files.length > 3 ? c.andOthers : ""));
++  }
++  // Raw provider errors can contain credentials or command output.
++  switch (report.failure) {
++    case "usage_limit":
++      notes.push(c.limitReached);
++      break;
++    case "transport_error":
++      notes.push(c.networkError);
++      break;
++    case "permission_error":
++      notes.push(c.permissionError);
++      break;
++    case "validation_error":
++      notes.push(c.validationError);
++      break;
++    case "provider_error":
++      notes.push(c.providerError);
++      break;
++  }
++  return notes.join("。");
++}
++
++export interface WorkbenchDetail {
++  readonly question: HubQuestion | null;
++  readonly live: boolean;
++  readonly ready: boolean;
++  readonly reply: string;
++}
++
++export function spokenFocus({
++  item,
++  detail,
++  machines,
++}: {
++  readonly item?: WorkbenchItem;
++  readonly detail?: WorkbenchDetail;
++  readonly machines: readonly HubMachine[];
++}) {
++  if (!item) return brief(machines);
++  const { machine, task } = item;
++  const name = [machine.label, task.project, task.title || c.unnamed].filter(Boolean).join("，");
++  if (machine.state !== "live") return name + c.offlinePrompt;
++  if (task.status === "approval" || task.status === "attention") return name + c.restrictedPrompt;
++  if (detail?.question) {
++    const q = detail.question.question;
++    const subject =
++      q.question === task.title ? [machine.label, task.project].filter(Boolean).join("，") : name;
++    return (
++      subject +
++      "。" +
++      q.question +
++      " " +
++      q.options.map((opt, i) => c.ordinal + (i + 1) + "，" + opt.label + "。").join("")
++    );
++  }
++  if (task.status === "question") return name + (detail?.ready ? c.fullQuestion : c.checkingPrompt);
++  const intro = name + "，" + labels[task.status] + "。";
++  if (!hubTurnEnded(task.status)) return intro;
++  return intro + (detail?.reply || (detail?.ready ? c.noReport : c.unsyncedReport));
++}
+diff --git a/apps/mobile/src/features/hub/useHubVoice.ts b/apps/mobile/src/features/hub/useHubVoice.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fe7b92cf57b3566a4975fe3e24f6ea2218ee867
+--- /dev/null
++++ b/apps/mobile/src/features/hub/useHubVoice.ts
+@@ -0,0 +1,301 @@
++import { hubCopy } from "./zh-CN";
++import type { HubMachine } from "@t3tools/client-runtime/hub";
++import { useEffect, useRef, useState } from "react";
++import { AppState } from "react-native";
++
++import { readAloudController } from "../read-aloud/playback";
++import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
++import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
++import { useVoiceInputController } from "../voice-input/useVoiceInputController";
++import { hubReadSettings, narrate, stopNarration } from "./narrator";
++import { allowVoice, offline } from "./offline";
++import type { DeskOptions } from "./HubScreen";
++
++export function useHubVoice(
++  ownerKey: string,
++  onCommand: (text: string) => void,
++  demo: boolean,
++  machines: readonly HubMachine[],
++  options: DeskOptions,
++  conversation = false,
++) {
++  const global = useGlobalVoiceInput();
++  const { session } = global;
++  const [speaking, setSpeaking] = useState(false);
++  const [error, setError] = useState("");
++  const [prepared, setPrepared] = useState<boolean | null>(null);
++  const [localPhase, setLocalPhase] = useState<"idle" | "preparing" | "recording">("idle");
++  const [trial, setTrial] = useState(false);
++  const [report, setReport] = useState("");
++  const generation = useRef(0);
++  const mounted = useRef(false);
++  const listening = useRef(false);
++  const authorizing = useRef(false);
++  const trialActive = useRef(false);
++  const [transcript, setTranscript] = useState<{ token: number; text: string } | null>(null);
++  const saved = useReadAloudSettings();
++  const settings = hubReadSettings(
++    saved,
++    !demo &&
++      machines.some((host) => host.environmentId === saved.environmentId && host.state === "live"),
++  );
++  const playbackId = "hub-speech/" + ownerKey;
++  // A local recognition failure must not silently route a room recording to a host.
++  const useLocal = !!offline && (demo || !options.useHostVoice);
++  const voice = useVoiceInputController({
++    ownerKey,
++    label: hubCopy.product,
++    hidden: useLocal || demo,
++    readDraftMessage: () => (listening.current ? "" : null),
++    selection: { start: 0, end: 0 },
++    onChangeSelection: () => {},
++    onChangeDraftMessage: (text) => {
++      if (!listening.current || AppState.currentState !== "active") return;
++      listening.current = false;
++      setTranscript({ token: generation.current, text });
++    },
++  });
++  const { discard } = voice;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prove the installed model can open before offering the microphone; no recording is started
++  useEffect(() => {
++    if (!offline) return;
++    let active = true;
++    void offline
++      .prepare()
++      .then((ready) => {
++        if (active) setPrepared(ready);
++      })
++      .catch(() => {
++        if (active) setPrepared(false);
++      });
++    return () => {
++      active = false;
++    };
++  }, []);
++
++  function stopSpeech() {
++    generation.current++;
++    stopNarration(playbackId);
++    setSpeaking(false);
++  }
++
++  function cancel() {
++    listening.current = false;
++    discard();
++    offline?.cancel();
++    setLocalPhase("idle");
++    stopSpeech();
++  }
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release normal voice input and pending playback when Android locks or the selected task changes
++  useEffect(() => {
++    mounted.current = true;
++    const release = () => {
++      listening.current = false;
++      generation.current++;
++      discard();
++      offline?.cancel();
++      stopNarration(playbackId);
++    };
++    const subscription = AppState.addEventListener("change", (state) => {
++      if (state === "active") return;
++      release();
++      setSpeaking(false);
++      setLocalPhase("idle");
++    });
++    return () => {
++      mounted.current = false;
++      subscription.remove();
++      release();
++      if (trialActive.current) {
++        trialActive.current = false;
++        offline?.endTrial();
++      }
++    };
++  }, [discard, playbackId]);
++
++  const isAvailable = useLocal ? prepared === true : !demo && voice.isAvailable;
++  const isBusy = trial || global.isBusy || localPhase !== "idle";
++  const phase = useLocal ? localPhase : voice.state.phase;
++
++  // Android can pause the Activity for the permission sheet. Ask before arming
++  // the conversation so its normal background cleanup cannot eat the first turn.
++  async function authorizeConversation(begin: () => void) {
++    if (authorizing.current || !mounted.current || isBusy || !isAvailable) return;
++    authorizing.current = true;
++    const granted = await allowVoice().catch(() => false);
++    authorizing.current = false;
++    if (!mounted.current || AppState.currentState !== "active") return;
++    if (!granted) {
++      setError(hubCopy.micDenied);
++      return;
++    }
++    setError("");
++    begin();
++  }
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatch once both transcribers have released the microphone, so a spoken confirmation can play immediately
++  useEffect(() => {
++    if (!transcript || isBusy || generation.current !== transcript.token) return;
++    generation.current++;
++    if (AppState.currentState === "active") onCommand(transcript.text);
++  }, [isBusy, onCommand, transcript]);
++
++  function listen() {
++    if (!mounted.current || !isAvailable || isBusy || AppState.currentState !== "active") return;
++    offline?.cancelWake();
++    setError("");
++    stopSpeech();
++    readAloudController.stop();
++    if (!useLocal || !offline) {
++      listening.current = true;
++      voice.start();
++      return;
++    }
++    const module = offline;
++    const token = generation.current;
++    setLocalPhase("preparing");
++    void allowVoice()
++      .then(async (allowed) => {
++        if (generation.current !== token || AppState.currentState !== "active") return;
++        if (!allowed) {
++          setError(hubCopy.micDenied);
++          return;
++        }
++        setLocalPhase("recording");
++        const heard = conversation
++          ? await module.listenConversation(options.microphone)
++          : await module.listen(options.microphone);
++        if (generation.current !== token || AppState.currentState !== "active") return;
++        if (!heard.trim()) setError(conversation ? hubCopy.talkSilence : hubCopy.noSpeech);
++        else setTranscript({ token, text: heard });
++      })
++      .catch((cause: unknown) => {
++        if (generation.current !== token) return;
++        const limit =
++          typeof cause === "object" &&
++          cause !== null &&
++          "code" in cause &&
++          cause.code === "speech_limit";
++        setError(
++          limit
++            ? hubCopy.talkTooLong
++            : options.microphone
++              ? hubCopy.micUnavailable
++              : hubCopy.busyMic,
++        );
++      })
++      .finally(() => {
++        if (generation.current === token) setLocalPhase("idle");
++      });
++  }
++
++  const { audioLevels } = voice;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the upstream recorder has no end-of-utterance event; only end this workbench's own capture after speech followed by silence
++  useEffect(() => {
++    if (useLocal || phase !== "recording") return;
++    const ownsCapture = () => listening.current && session.getSnapshot().ownerKey === ownerKey;
++    if (!conversation) {
++      const timeout = setTimeout(() => {
++        if (ownsCapture()) void session.controller.stop();
++      }, 9_000);
++      return () => clearTimeout(timeout);
++    }
++    const started = Date.now();
++    let lastVoice = 0;
++    const timer = setInterval(() => {
++      if (!ownsCapture()) return;
++      const now = Date.now();
++      // The upstream meter publishes normalized samples every 80 ms. Ignore taps.
++      const recent = audioLevels.get().slice(-4);
++      if (recent.filter((level) => level > 0.08).length >= 2) lastVoice = now;
++      if (now - started >= 45_000 || (!lastVoice && now - started >= 15_000)) {
++        clearInterval(timer);
++        listening.current = false;
++        discard();
++        setError(lastVoice ? hubCopy.talkTooLong : hubCopy.talkSilence);
++      } else if (lastVoice && now - lastVoice >= 1_100) {
++        clearInterval(timer);
++        void session.controller.stop();
++      }
++    }, 160);
++    return () => clearInterval(timer);
++  }, [audioLevels, conversation, discard, ownerKey, phase, session, useLocal]);
++
++  function read(text: string, listenAfter = false, onEnd?: () => void) {
++    if (!mounted.current || isBusy || AppState.currentState !== "active" || !text.trim()) return;
++    offline?.cancelWake();
++    setError("");
++    const token = ++generation.current;
++    setSpeaking(true);
++    void narrate(playbackId, text, settings).then((result) => {
++      if (generation.current !== token) return;
++      setSpeaking(false);
++      if (result === "error")
++        setError(settings.provider === "local" ? hubCopy.localFailed : hubCopy.systemFailed);
++      if (result === "done" && listenAfter) listen();
++      else onEnd?.();
++    });
++  }
++
++  function runTrial() {
++    if (!demo || !offline || isBusy || !prepared || trialActive.current) return;
++    const module = offline;
++    cancel();
++    trialActive.current = true;
++    setTrial(true);
++    setReport(hubCopy.trialCountdown);
++    void allowVoice(true)
++      .then(async (allowed) => {
++        if (!trialActive.current) return;
++        if (!allowed || AppState.currentState !== "active") {
++          setReport(hubCopy.trialPermissions);
++          return;
++        }
++        const result = await module.startTrial();
++        if (trialActive.current) setReport(result);
++      })
++      .catch(() => {
++        if (trialActive.current) setReport(hubCopy.trialFailed);
++      })
++      .finally(() => {
++        if (!trialActive.current) return;
++        trialActive.current = false;
++        setTrial(false);
++      });
++  }
++
++  return {
++    authorizeConversation,
++    read,
++    stopSpeech,
++    speaking,
++    listen,
++    cancel,
++    stop: () => {
++      if (useLocal) offline?.finish();
++      else void voice.stop();
++    },
++    isAvailable,
++    isBusy,
++    phase,
++    error: error || (!useLocal && !demo ? voice.state.error : null),
++    canSwitch: !demo && !!offline && (options.useHostVoice || global.isAvailable),
++    useLocal,
++    input: useLocal
++      ? prepared
++        ? hubCopy.ready
++        : prepared === false
++          ? hubCopy.localMicFailed
++          : hubCopy.loading
++      : isAvailable
++        ? hubCopy.hostVoice
++        : hubCopy.noVoice,
++    output: settings.provider === "local" ? hubCopy.hostSpeech : hubCopy.systemSpeech,
++    trial,
++    report,
++    canTrial: demo && !!prepared,
++    runTrial,
++    endTrial: () => offline?.endTrial(),
++  };
++}
+diff --git a/apps/mobile/src/features/hub/useWakePhrase.ts b/apps/mobile/src/features/hub/useWakePhrase.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..01a3c064583e3816bfc8683f056e3cb600f54066
+--- /dev/null
++++ b/apps/mobile/src/features/hub/useWakePhrase.ts
+@@ -0,0 +1,43 @@
++import { useEffect, useEffectEvent } from "react";
++import { AppState } from "react-native";
++import { offline } from "./offline";
++
++/** Android returns a boolean only. Never treat ambient audio as an answer or command. */
++export function useWakePhrase(
++  enabled: boolean,
++  device: number,
++  wake: () => void,
++  failed: () => void,
++) {
++  const onWake = useEffectEvent(wake);
++  const onFailed = useEffectEvent(failed);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own one foreground microphone lease, ending it before any playback, command, or panel transition
++  useEffect(() => {
++    if (!enabled || !offline) return;
++    const local = offline;
++    let disposed = false;
++    const visible = () => !disposed && AppState.currentState === "active";
++    let timer: ReturnType<typeof setTimeout>;
++    function arm() {
++      if (!visible()) return;
++      void local.waitForWake(device).then(
++        (detected) => {
++          if (!visible()) return;
++          if (detected) onWake();
++          else timer = setTimeout(arm, 250);
++        },
++        () => {
++          if (visible()) onFailed();
++        },
++      );
++    }
++    // Leave a gap after the last utterance so the speaker cannot wake its own microphone.
++    timer = setTimeout(arm, 500);
++    return () => {
++      disposed = true;
++      clearTimeout(timer);
++      local.cancelWake();
++    };
++  }, [device, enabled]);
++}
+diff --git a/apps/mobile/src/features/hub/workbench.zh-CN.json b/apps/mobile/src/features/hub/workbench.zh-CN.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc35dfe9d21416bc7e33d52b9308aed6c85fe992
+--- /dev/null
++++ b/apps/mobile/src/features/hub/workbench.zh-CN.json
+@@ -0,0 +1,198 @@
++{
++  "trySpeech": "试听朗读",
++  "greeting": "这里是平板工作台。有新问题或任务完成时，我会提醒你。",
++  "offlinePrompt": "，连接尚未恢复，任务状态待核实。",
++  "restrictedPrompt": "，有一项需要你在原对话处理。",
++  "checkingPrompt": "，正在核对原对话。",
++  "ordinal": "选项",
++  "fullQuestion": "，请在原对话查看完整问题。",
++  "lastProgress": "最后一条进展是，",
++  "finishedSteps": "已完成，",
++  "changedFiles": "改动了文件，",
++  "andOthers": "等",
++  "limitReached": "本轮遇到了用量限制",
++  "networkError": "与模型服务的连接出现了问题",
++  "permissionError": "本轮遇到了权限问题",
++  "validationError": "请求没有通过校验",
++  "providerError": "模型服务返回了错误",
++  "noReport": "这轮没有留下可朗读的回复或进展。",
++  "unsyncedReport": "本轮内容尚未同步，请稍后重新朗读。",
++  "conversation": "连续对话",
++  "tryAgain": "没听清，请再说一遍。",
++  "voiceCommands": "语音指令",
++  "readAndListen": "正在朗读，读完接着听",
++  "conversationHint": "会将听到的话直接发到所选会话，包括旁人的声音。朗读完后继续收音。",
++  "chooseConversation": "选择对话",
++  "selectAndTalk": "选择一个会话开始说话。识别后直接发送，只发到选中的会话。",
++  "endConversation": "结束对话",
++  "conversationReady": "读完自动接话 · 说「结束对话」退出",
++  "conversationListening": "正在听，停顿后直接发送",
++  "conversationQuestion": "说选项或直接回答，识别后即发送",
++  "conversationAwaiting": "已发送，等待回复",
++  "conversationLoading": "正在同步选中的会话",
++  "conversationUnavailable": "当前会话暂时不能接话，请先打开原对话检查。",
++  "conversationDisclosure": "开启连续对话后，识别到的语音会直接发送到所选会话。朗读完后继续收音。",
++  "conversationMic": "连续对话 · 正在听",
++  "talkTooLong": "这段语音太长，没有发送。点「接着说」分段再说。",
++  "localMicFailed": "离线识别暂不可用，请重新进入工作台或切换语音输入。",
++  "sendDirect": "发送到当前会话",
++  "talkPlaceholder": "直接输入你想说的话",
++  "lastSaid": "你说 · ",
++  "continueSpeaking": "接着说",
++  "demoSpoken": "已收到你的话，",
++  "demoOnly": "仅供演示，没有发给真实主机。",
++  "talkSilence": "未听到语音，已暂停。点「接着说」再试。",
++  "invalidAnswer": "没有匹配到可回答的选项，请核对原题。",
++  "demoScope": "，只在演示中生效。",
++  "liveScope": "，确认后会发送到原对话。",
++  "confirmPrompt": "请说确认发送、改选，或取消。",
++  "replyPrefix": "，准备回答「",
++  "sent": "主机已收到回答。",
++  "uncertain": "无法确定是否收到，请打开原对话核对，不会自动重发。",
++  "stale": "会话、问题或权限已经变化，没有发送。",
++  "cancelled": "已取消，没有发送。",
++  "selectTask": "请先选择真实会话。",
++  "noProposal": "没有待确认的答案。",
++  "demoDraft": "演示草稿，",
++  "unsent": "。未发送。",
++  "selectWritable": "先选一个可写且不在等你答题的对话。",
++  "unknown": "没有发送。可以说选第二个，或者先说回答，再说具体内容。",
++  "readOnly": "此环境暂不可写。",
++  "sending": "正在发送",
++  "confirmDemo": "确认演示",
++  "confirmSend": "确认发送",
++  "cancel": "取消",
++  "stopReading": "停止朗读",
++  "readQuestion": "读题",
++  "readBrief": "读简报",
++  "voiceOptions": "设置语音",
++  "finish": "说完了",
++  "processing": "处理中…",
++  "listen": "说一句",
++  "interactive": "读完听我选",
++  "confirmHelp": "说「确认发送」「改选第一个」或「取消」。",
++  "selectHelp": "试说「选第二个」或「回答，先做横屏」。",
++  "commandInput": "输入一句指令",
++  "recognize": "识别",
++  "switchInput": "切换输入",
++  "endTrial": "停止试答",
++  "trial": "熄屏试答",
++  "trialHelp": "启动后手动熄屏。7 秒后读题，仅听一句，最长 9 秒。",
++  "board": "打开平板工作台",
++  "entryHint": "打开非官方平板工作台。长按可试用模拟任务。",
++  "exit": "退出工作台",
++  "title": "平板工作台",
++  "demoBadge": "演示",
++  "demoNote": "演示模式 · 回答只在本机生效",
++  "controls": "工作台设置",
++  "media": "朗读跟随系统媒体输出。连接耳机后，可先试听。",
++  "soundOn": "开启新动态播报",
++  "soundOff": "静音新动态播报",
++  "soundHint": "只朗读工作台打开后收到的新问题和任务结果。",
++  "handsFree": "免提应答",
++  "handsFreeHint": "新问题读完后听 9 秒。复述你的答案后，还需说「确认发送」。",
++  "wake": "语音唤醒",
++  "wakeHelp": "在工作台主屏持续使用麦克风，本机识别「你好小助手」或「你好工作台」。听到回应再说指令，退出即停。",
++  "wakeActive": "可说「你好小助手」",
++  "wakeAck": "我在，请说。",
++  "wakeFailed": "语音唤醒已暂停，请检查麦克风后重新开启。",
++  "resume": "恢复自动",
++  "expired": "确认已过期，请重新选择。",
++  "micUnavailable": "无法使用所选麦克风，请检查连接或改用系统默认。",
++  "micInput": "麦克风",
++  "micDefault": "系统默认",
++  "micInternal": "内置麦克风",
++  "micWired": "有线耳机",
++  "micUsb": "USB 麦克风",
++  "micBluetooth": "蓝牙耳机",
++  "micExternal": "外接麦克风",
++  "refresh": "刷新设备",
++  "screenAwake": "工作台打开时屏幕常亮",
++  "screenNormal": "未能开启常亮，屏幕跟随系统休眠",
++  "next": "下一项",
++  "more": "全部任务",
++  "showMore": "显示更多任务",
++  "microphoneHelp": "外接麦克风用于本机中文识别。更换设备后可刷新。",
++  "overline": "平板工作台 · 非官方",
++  "back": "返回工作台",
++  "nextAlert": "有新动态",
++  "readCurrent": "读这一项",
++  "reading": "正在朗读",
++  "replyNow": "语音回答",
++  "waitingForYou": "等你确认",
++  "openFull": "打开原对话",
++  "allQuiet": "没有待处理的任务",
++  "disconnected": "主机已离线",
++  "checkingConnections": "正在连接电脑",
++  "onlineCount": " 台在线",
++  "activeHint": "有新动态时会为你播报",
++  "quietHint": "新动态已静音",
++  "activity": "其他动态",
++  "latest": "最近动态",
++  "sendHelp": "说「确认发送」或「取消」",
++  "speakHint": "说「汇报进度」「下一条」或「再读一遍」",
++  "inputExample": "例如，选第二个",
++  "enterText": "输入指令",
++  "demoButton": "试用模拟任务",
++  "returnLive": "回到真实任务",
++  "micNotGranted": "尚未允许使用麦克风",
++  "detailPending": "等待对话同步",
++  "onlyOpen": "这项操作需要在原对话中完成。",
++  "announcements": "播报新动态",
++  "online": "在线",
++  "viewOnly": "仅查看",
++  "offline": "离线",
++  "syncing": "同步中",
++  "pending": "待处理",
++  "working": "进行中",
++  "connectFirst": "连接第一台电脑",
++  "allHosts": "全部电脑",
++  "unnamed": "未命名会话",
++  "empty": "没有可显示的任务。",
++  "product": "平板工作台",
++  "voiceSettings": "语音设置",
++  "question": "等你回答",
++  "approval": "需要审批",
++  "attention": "需要处理",
++  "completed": "本轮完成",
++  "failed": "运行失败",
++  "interrupted": "已中断",
++  "taskCancelled": "已取消",
++  "rolledBack": "已回退",
++  "idle": "暂无更新",
++  "unpaired": "还没有连接主机。可从环境设置添加电脑。",
++  "offlineSummary": "暂时离线。",
++  "syncingSummary": "正在同步。",
++  "pendingSuffix": " 项等你处理，",
++  "workingSuffix": " 项正在运行。",
++  "study": "示例主机 A",
++  "sampleQuestion": "首页先适配哪种布局？",
++  "sampleWork": "检查按钮间距",
++  "studio": "示例主机 B",
++  "sampleApproval": "安装开发工具",
++  "sampleProject": "工具链",
++  "sampleReport": "检查显示效果",
++  "layout": "布局",
++  "portrait": "竖屏单列",
++  "narrow": "适合窄窗口",
++  "landscape": "横屏双列",
++  "sideBySide": "两台电脑并排显示",
++  "demoSelection": "演示已选用「",
++  "demoResult": "」。这次回答只保留在本机，没有发给真实任务。",
++  "sampleResult": "已完成单列布局检查。请在示例主机 A 选择要预览的布局。",
++  "micDenied": "没有麦克风权限。仍可读题、点选或输入。",
++  "noSpeech": "没有听清，请再说一次。",
++  "busyMic": "录音不可用，请检查麦克风是否被占用。",
++  "localFailed": "本地朗读失败，请检查主机连接和语音模型。",
++  "systemFailed": "朗读失败，请检查平板中文语音。",
++  "trialCountdown": "授权完成后请手动熄屏，约 7 秒后读模拟题。通知栏可停止。",
++  "trialPermissions": "请在前台允许麦克风和通知，再点一次试答。",
++  "trialFailed": "系统未能启动试答。请保持页面在前台再试。",
++  "ready": "离线中文就绪",
++  "loading": "正在准备离线中文",
++  "noVoice": "语音输入未就绪",
++  "hostSpeech": "主机本地模型朗读",
++  "systemSpeech": "系统朗读",
++  "sampleDesign": "布局示例",
++  "hostVoice": "客户端语音输入"
++}
+diff --git a/apps/mobile/src/features/hub/zh-CN.ts b/apps/mobile/src/features/hub/zh-CN.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f7559054e19f0132c8430135760e3207ca326ff
+--- /dev/null
++++ b/apps/mobile/src/features/hub/zh-CN.ts
+@@ -0,0 +1,2 @@
++// The workbench speaks Mandarin and uses the same terms for controls and voice prompts.
++export { default as hubCopy } from "./workbench.zh-CN.json";
+diff --git a/apps/mobile/src/features/layout/WorkspaceEmptyDetail.android.tsx b/apps/mobile/src/features/layout/WorkspaceEmptyDetail.android.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3518030c5763204327cd53937de35ab3ed5acb58
+--- /dev/null
++++ b/apps/mobile/src/features/layout/WorkspaceEmptyDetail.android.tsx
+@@ -0,0 +1,19 @@
++import type { ComponentProps } from "react";
++import { View } from "react-native";
++import { useSafeAreaInsets } from "react-native-safe-area-context";
++
++import { WorkbenchEntry } from "../hub/WorkbenchEntry";
++import { WorkspaceEmptyDetail as Detail } from "./WorkspaceEmptyDetail.tsx";
++
++export function WorkspaceEmptyDetail(props: ComponentProps<typeof Detail>) {
++  const insets = useSafeAreaInsets();
++  if (props.tab !== undefined || props.onAddConnection) return <Detail {...props} />;
++  return (
++    <View className="flex-1 bg-screen">
++      <Detail {...props} />
++      <View style={{ alignItems: "center", paddingBottom: 30 + insets.bottom }}>
++        <WorkbenchEntry />
++      </View>
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/layout/workspace/WorkspaceBrandTitle.android.tsx b/apps/mobile/src/features/layout/workspace/WorkspaceBrandTitle.android.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bf813869330834e258427d2ed512fc606955369
+--- /dev/null
++++ b/apps/mobile/src/features/layout/workspace/WorkspaceBrandTitle.android.tsx
+@@ -0,0 +1,33 @@
++import { View } from "react-native";
++
++import { AppText } from "../../../components/ui/AppText";
++import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
++import { WorkbenchEntry } from "../../hub/WorkbenchEntry";
++import { hubCopy } from "../../hub/zh-CN";
++
++/** Keep the host's connection status and environment switcher, with a plain text title. */
++export function WorkspaceBrandTitle(props: {
++  readonly accessibilityLabel: string;
++  readonly onOpenEnvironments: () => void;
++}) {
++  return (
++    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
++      <WorkspaceConnectionTitle
++        grow
++        onPress={props.onOpenEnvironments}
++        brand={
++          <AppText
++            accessibilityRole="header"
++            accessibilityLabel={hubCopy.overline}
++            className="text-header-foreground"
++            numberOfLines={1}
++            style={{ flexShrink: 1, fontSize: 18, fontWeight: "700" }}
++          >
++            {hubCopy.product}
++          </AppText>
++        }
++      />
++      <WorkbenchEntry compact />
++    </View>
++  );
++}
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 75225ca5a94e62feb4192b071d6b49f9157ed355..8e0e5dddd528fb384d47048161e52c5cb90dedf6 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -3,6 +3,7 @@
+   "private": true,
+   "type": "module",
+   "exports": {
++    "./hub": "./src/hub/index.ts",
+     "./thread-message-jump": "./src/threadMessageJump.ts",
+     "./html-render-citation": "./src/htmlRenderCitation.ts",
+     "./access-matrix": "./src/accessMatrix.ts",
+diff --git a/packages/client-runtime/src/hub/board.ts b/packages/client-runtime/src/hub/board.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e917e66eafac05561cade54a9c41bb4db25322e2
+--- /dev/null
++++ b/packages/client-runtime/src/hub/board.ts
+@@ -0,0 +1,325 @@
++import type { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
++import type { ScopedThreadRef } from "@t3tools/contracts/environment";
++import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
++import { readAloudText } from "@t3tools/shared/read-aloud";
++
++import { projectKey, threadKey } from "../state/entities.ts";
++import type { EnvironmentProject, EnvironmentThreadShell } from "../state/models.ts";
++import { resolveThreadListStatus } from "../state/threadStatus.ts";
++import { threadHandoffClosesComposer } from "../state/peerLinks.ts";
++
++export type HubStatus =
++  | "question"
++  | "approval"
++  | "attention"
++  | "working"
++  | "completed"
++  | "failed"
++  | "cancelled"
++  | "interrupted"
++  | "rolled_back"
++  | "idle";
++
++export interface HubSource {
++  readonly environmentId: EnvironmentId;
++  readonly label: string;
++  readonly state: "live" | "syncing" | "offline";
++  readonly canOperate: boolean;
++}
++
++export interface HubTask extends ScopedThreadRef {
++  readonly readOnly?: boolean;
++  readonly key: string;
++  readonly title: string;
++  readonly project: string;
++  readonly status: HubStatus;
++  readonly updatedAt: string;
++  readonly runId: RunId | null;
++  readonly requestId: RuntimeRequestId | null;
++}
++
++export interface HubMachine extends HubSource {
++  readonly tasks: readonly HubTask[];
++  readonly pending: number;
++  readonly working: number;
++}
++
++export function hubStatus(thread: EnvironmentThreadShell): HubStatus {
++  const request = thread.source.pendingRuntimeRequest;
++  if (request?.userOnly) return "attention";
++  const status = resolveThreadListStatus(thread);
++  switch (status) {
++    case "approval":
++      return "approval";
++    case "action":
++    case "request":
++      return "attention";
++    case "input":
++      return request?.kind === "user_input" ? "question" : "attention";
++    case "working":
++    case "waiting":
++    case "preparing":
++      return "working";
++    case "failed":
++    case "limited":
++      return "failed";
++    case "ready": {
++      const run = thread.latestRun;
++      if (!run || thread.source.latestRunQuiet) return "idle";
++      switch (run.status) {
++        case "failed":
++        case "cancelled":
++        case "rolled_back":
++        case "interrupted":
++          return run.status;
++        case "completed":
++          return run.completedAt ? "completed" : "idle";
++        default:
++          return "working";
++      }
++    }
++    default:
++      return "idle";
++  }
++}
++
++const priority: Record<HubStatus, number> = {
++  question: 0,
++  approval: 1,
++  attention: 2,
++  failed: 3,
++  working: 4,
++  completed: 5,
++  interrupted: 6,
++  cancelled: 6,
++  rolled_back: 6,
++  idle: 7,
++};
++
++export function needsAttention(status: HubStatus) {
++  return status === "question" || status === "approval" || status === "attention";
++}
++
++export function hubTurnEnded(status: HubStatus) {
++  return (
++    status === "completed" ||
++    status === "failed" ||
++    status === "interrupted" ||
++    status === "cancelled" ||
++    status === "rolled_back"
++  );
++}
++
++export type WorkbenchItem = { readonly machine: HubMachine; readonly task: HubTask };
++
++/** A disconnected host's last snapshot is never a current instruction. */
++export function workbenchItems(machines: readonly HubMachine[]): WorkbenchItem[] {
++  return machines
++    .filter((machine) => machine.state === "live")
++    .flatMap((machine) => machine.tasks.map((task) => ({ machine, task })))
++    .sort((a, b) => {
++      const rank = (task: HubTask) =>
++        needsAttention(task.status) ? priority[task.status] : task.status === "working" ? 3 : 4;
++      return rank(a.task) - rank(b.task) || b.task.updatedAt.localeCompare(a.task.updatedAt);
++    });
++}
++
++/** Manual review lasts for one event only. A new run or a changed request releases the pin. */
++export function workbenchFocus(
++  items: readonly WorkbenchItem[],
++  selected: string | null,
++  queue: readonly string[],
++) {
++  const byEvent = new Map(items.map((item) => [hubEventKey(item.task), item]));
++  const manual = selected ? byEvent.get(selected) : undefined;
++  const next = queue.find((key) => byEvent.has(key));
++  const incoming = next ? byEvent.get(next) : undefined;
++  const first = items[0];
++  const active = first && (needsAttention(first.task.status) || first.task.status === "working");
++  return { focus: manual ?? incoming ?? (active ? first : undefined), manual, incoming };
++}
++
++export function buildHubBoard(
++  sources: readonly HubSource[],
++  threads: readonly EnvironmentThreadShell[],
++  projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[],
++): readonly HubMachine[] {
++  const names = new Map(
++    projects.map((project) => [
++      projectKey({ environmentId: project.environmentId, projectId: project.id }),
++      project.title,
++    ]),
++  );
++  const byHost = new Map(
++    sources.map((source) => [source.environmentId, new Map<string, HubTask>()]),
++  );
++  for (const thread of threads) {
++    const tasks = byHost.get(thread.environmentId);
++    if (
++      !tasks ||
++      thread.archivedAt ||
++      thread.source.deletedAt ||
++      thread.lineage.relationshipToParent === "subagent"
++    )
++      continue;
++    const ref = { environmentId: thread.environmentId, threadId: thread.id };
++    const key = threadKey(ref);
++    const request = thread.source.pendingRuntimeRequest;
++    tasks.set(key, {
++      ...ref,
++      key,
++      title: thread.title,
++      readOnly: threadHandoffClosesComposer(thread.handoff),
++      project: names.get(projectKey(thread)) ?? "",
++      status: hubStatus(thread),
++      updatedAt: thread.updatedAt,
++      runId: thread.latestRun?.runId ?? null,
++      requestId: request?.id ?? null,
++    });
++  }
++  return sources.map((source) => {
++    const tasks = Array.from(byHost.get(source.environmentId)?.values() ?? []);
++    tasks.sort(
++      (a, b) => priority[a.status] - priority[b.status] || b.updatedAt.localeCompare(a.updatedAt),
++    );
++    return {
++      ...source,
++      tasks,
++      pending: tasks.filter((t) => needsAttention(t.status)).length,
++      working: tasks.filter((t) => t.status === "working").length,
++    };
++  });
++}
++
++export function hubEventKey(task: HubTask): string {
++  return JSON.stringify([task.key, task.runId, task.requestId, task.status]);
++}
++
++/** Baseline a host on first sync. Missing and cached rows are never evidence of completion. */
++export function hubChanges(
++  previous: readonly HubMachine[],
++  next: readonly HubMachine[],
++): HubTask[] {
++  const changes: HubTask[] = [];
++  for (const source of next) {
++    if (source.state !== "live") continue;
++    const prior = previous.find((item) => item.environmentId === source.environmentId);
++    if (prior?.state !== "live") continue;
++    const before = new Map(prior.tasks.map((task) => [task.key, task]));
++    for (const task of source.tasks) {
++      const old = before.get(task.key);
++      if (old && hubEventKey(old) === hubEventKey(task)) continue;
++      if (needsAttention(task.status) || (old && task.runId && hubTurnEnded(task.status))) {
++        changes.push(task);
++      }
++    }
++  }
++  return changes.sort((a, b) => priority[a.status] - priority[b.status]);
++}
++
++/** Retire an announcement as soon as its host or request goes away, even if the same
++ * event key reappears after reconnecting. Keep the current speaker first. */
++export function nextHubQueue(
++  queue: readonly string[],
++  previous: readonly HubMachine[],
++  next: readonly HubMachine[],
++): readonly string[] {
++  const available = new Set(
++    next.flatMap((host) => (host.state === "live" ? host.tasks.map(hubEventKey) : [])),
++  );
++  const items = new Set(queue.filter((key) => available.has(key)));
++  for (const task of hubChanges(previous, next)) items.add(hubEventKey(task));
++  const result = Array.from(items);
++  return result.length === queue.length && result.every((key, index) => key === queue[index])
++    ? queue
++    : result;
++}
++
++/** Read the final reply of this run only. Never substitute the most recent unrelated answer. */
++export function hubReply(
++  task: HubTask,
++  items: OrchestrationV2ThreadProjection["turnItems"],
++  messages: OrchestrationV2ThreadProjection["messages"] = [],
++): string {
++  if (!task.runId || !hubTurnEnded(task.status)) return "";
++  const final = items.findLast(
++    (item) =>
++      item.threadId === task.threadId &&
++      item.runId === task.runId &&
++      item.type === "assistant_message" &&
++      !item.streaming &&
++      item.status === "completed" &&
++      item.delivery !== "async" &&
++      (item.phase === undefined || item.phase === "final_answer"),
++  );
++  return final?.type === "assistant_message" ? assistantBody(final, messages) : "";
++}
++
++function assistantBody(
++  item: Extract<
++    OrchestrationV2ThreadProjection["turnItems"][number],
++    { type: "assistant_message" }
++  >,
++  messages: OrchestrationV2ThreadProjection["messages"],
++) {
++  const text = item.textOmitted
++    ? messages.find(
++        (msg) =>
++          msg.id === item.messageId &&
++          msg.role === "assistant" &&
++          msg.threadId === item.threadId &&
++          msg.runId === item.runId &&
++          !msg.streaming,
++      )?.text
++    : item.text;
++  return text ? readAloudText(text, true).trim() : "";
++}
++
++/** A stop often has no final answer. Only use visible progress from this run, never
++ * reasoning, request payloads, tool output, or a previous run's final response. */
++export function hubTurnReport(
++  task: HubTask,
++  projection: Pick<OrchestrationV2ThreadProjection, "turnItems" | "messages">,
++) {
++  if (!task.runId || !hubTurnEnded(task.status)) return null;
++  const { turnItems, messages } = projection;
++  const final = hubReply(task, turnItems, messages);
++  const files = new Set<string>();
++  let progress = "";
++  let completedSteps: string[] = [];
++  let failure: string | null = null;
++  for (const item of turnItems) {
++    if (item.threadId !== task.threadId || item.runId !== task.runId) continue;
++    switch (item.type) {
++      case "assistant_message":
++        if (
++          !final &&
++          item.delivery !== "async" &&
++          !item.streaming &&
++          (item.status === "completed" ||
++            item.status === "interrupted" ||
++            item.status === "cancelled" ||
++            item.status === "failed")
++        ) {
++          progress = assistantBody(item, messages) || progress;
++        }
++        break;
++      case "todo_list":
++        completedSteps = item.steps
++          .filter((step) => step.status === "completed")
++          .map((step) => readAloudText(step.text, true).trim())
++          .filter(Boolean);
++        break;
++      case "file_change":
++        if (item.status !== "completed") break;
++        if (item.changes?.length) {
++          for (const change of item.changes) files.add(change.path);
++        } else files.add(item.fileName);
++        break;
++      case "error":
++        if (task.status === "failed" && !item.retry) failure = item.failure.class;
++        break;
++    }
++  }
++  return { final, progress, completedSteps, files: [...files], failure };
++}
+diff --git a/packages/client-runtime/src/hub/conversation.ts b/packages/client-runtime/src/hub/conversation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..74531e14f1dcecfa80d80f0f247894136f2643ed
+--- /dev/null
++++ b/packages/client-runtime/src/hub/conversation.ts
+@@ -0,0 +1,134 @@
++import type { MessageId } from "@t3tools/contracts/baseSchemas";
++import type { StartThreadTurnInput } from "../operations/commands.ts";
++import type { EnvironmentThread, EnvironmentThreadShell } from "../state/models.ts";
++import { threadHandoffClosesComposer } from "../state/peerLinks.ts";
++import { deriveLatestThreadRun, deriveResumableRunId } from "../state/threadExecution.ts";
++import type { PendingThreadRequests } from "../state/threadRequests.ts";
++import {
++  hubStatus,
++  hubTurnEnded,
++  needsAttention,
++  type HubTask,
++  type WorkbenchItem,
++} from "./board.ts";
++import { parseHubSpeech, proposeAnswer, type HubProposal, type HubQuestion } from "./dialogue.ts";
++
++function writable(item: WorkbenchItem) {
++  return (
++    item.machine.state === "live" &&
++    item.machine.canOperate &&
++    item.machine.environmentId === item.task.environmentId &&
++    !item.task.readOnly
++  );
++}
++
++export function canConverse(item: WorkbenchItem) {
++  return writable(item) && item.task.status !== "approval" && item.task.status !== "attention";
++}
++
++/** Unlike a card pinned to one event, a conversation spans runs on exactly one machine. */
++export function conversationTarget(items: readonly WorkbenchItem[], threadKey: string | null) {
++  return threadKey === null
++    ? undefined
++    : items.find((item) => item.task.key === threadKey && writable(item));
++}
++
++export function hubDetailCurrent(task: HubTask, detail: EnvironmentThread | null) {
++  if (
++    !detail ||
++    detail.environmentId !== task.environmentId ||
++    detail.projection.thread.id !== task.threadId ||
++    detail.projection.thread.archivedAt ||
++    detail.projection.thread.deletedAt
++  )
++    return false;
++  const run = deriveLatestThreadRun(detail.projection);
++  if ((run?.runId ?? null) !== task.runId) return false;
++  return !hubTurnEnded(task.status) || run?.status === task.status;
++}
++
++export type ConversationIntent =
++  | { kind: "end" | "cancel" | "repeat" | "brief" | "invalid" }
++  | { kind: "answer"; proposal: HubProposal }
++  | { kind: "message"; text: string };
++
++/** Free speech is intentionally scoped to the opt-in conversation. Outside it the
++ * workbench still has a closed command vocabulary. */
++export function conversationIntent(raw: string, question: HubQuestion | null): ConversationIntent {
++  const text = raw.trim().replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/gu, "$1");
++  const normalized = text.replace(/[\s，,。.!！]+/gu, "");
++  if (
++    !normalized ||
++    /^(取消|取消发送|算了|(?:不对)?先?(?:别|不要)发(?:送|出去)?)$/u.test(normalized)
++  )
++    return { kind: "cancel" };
++  if (/^(结束|停止|退出|暂停|关闭)(语音|本次)?(对话|聊天|连续对话|收音|录音)?$/u.test(normalized))
++    return { kind: "end" };
++  const intent = parseHubSpeech(text);
++  if (intent.kind === "cancel" || intent.kind === "repeat" || intent.kind === "brief")
++    return { kind: intent.kind };
++  if (intent.kind === "confirm" || /^(你好工作台|你好小助手|我在请说)$/u.test(normalized))
++    return { kind: "invalid" };
++  if (!question) return { kind: "message", text };
++  const option = question.question.options.findIndex((opt) => opt.label.trim() === text);
++  const choice =
++    intent.kind === "select" || intent.kind === "answer"
++      ? intent
++      : option >= 0
++        ? { kind: "select" as const, index: option }
++        : { kind: "answer" as const, text };
++  const proposal = proposeAnswer(question, choice);
++  return proposal ? { kind: "answer", proposal } : { kind: "invalid" };
++}
++
++/** Keep a spoken follow-up out of the composer's existing draft and its deferred outbox.
++ * Recheck both the list and the live thread at the moment of dispatch. */
++export function conversationTurn(
++  task: HubTask,
++  shell: EnvironmentThreadShell,
++  detail: EnvironmentThread,
++  requests: PendingThreadRequests | null,
++  text: string,
++  messageId: MessageId,
++): StartThreadTurnInput | null {
++  if (
++    !text.trim() ||
++    task.environmentId !== shell.environmentId ||
++    task.threadId !== shell.id ||
++    shell.archivedAt ||
++    shell.source.deletedAt ||
++    threadHandoffClosesComposer(shell.handoff) ||
++    shell.lineage.relationshipToParent === "subagent" ||
++    shell.source.pendingRuntimeRequest ||
++    shell.hasPendingApprovals ||
++    shell.hasPendingUserInput ||
++    task.requestId ||
++    task.readOnly ||
++    !requests ||
++    requests.approvals.length ||
++    requests.userInputs.length ||
++    detail.projection.runtimeRequests.some((request) => request.status === "pending") ||
++    needsAttention(task.status) ||
++    hubStatus(shell) !== task.status ||
++    (shell.latestRun?.runId ?? null) !== task.runId ||
++    !hubDetailCurrent(task, detail)
++  )
++    return null;
++  const resume =
++    task.runId &&
++    /^(继续|接着做|继续执行|继续吧)[。！!]?$/u.test(text.trim()) &&
++    deriveResumableRunId(detail.projection, shell.runtime) === task.runId
++      ? task.runId
++      : null;
++  return {
++    creationSource: "mobile",
++    threadId: task.threadId,
++    ...(resume ? { manualContinuationOfRunId: resume } : {}),
++    message: { messageId, role: "user", text: resume ? "" : text.trim(), attachments: [] },
++    runtimeMode: shell.runtimeMode,
++    interactionMode: shell.interactionMode,
++    modelSelection: shell.modelSelection,
++    dispatchMode: task.status === "working" ? "auto" : "start",
++    resendAfterSocketLoss: false,
++  };
++}
+diff --git a/packages/client-runtime/src/hub/dialogue.ts b/packages/client-runtime/src/hub/dialogue.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..87950baab8a03971f52dab1fea8f7920ad3183db
+--- /dev/null
++++ b/packages/client-runtime/src/hub/dialogue.ts
+@@ -0,0 +1,115 @@
++import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
++
++import { buildPendingUserInputAnswers } from "../state/pendingUserInput.ts";
++import type { PendingThreadRequests, ThreadUserInputQuestion } from "../state/threadRequests.ts";
++import { hubEventKey, type HubTask } from "./board.ts";
++
++export interface HubQuestion {
++  readonly requestId: RuntimeRequestId;
++  readonly question: ThreadUserInputQuestion;
++  readonly revision: string;
++}
++
++export function ordinaryQuestion(
++  task: HubTask,
++  requests: PendingThreadRequests | null,
++): HubQuestion | null {
++  if (
++    task.status !== "question" ||
++    !task.requestId ||
++    !requests ||
++    requests.approvals.length ||
++    requests.userInputs.length !== 1
++  )
++    return null;
++  const input = requests.userInputs.find((item) => item.requestId === task.requestId);
++  if (!input || input.responseCapability === "not_resumable" || input.questions.length !== 1)
++    return null;
++  const question = input.questions[0];
++  if (!question || question.multiSelect || question.initialAnswer !== undefined) return null;
++  return {
++    requestId: input.requestId,
++    question,
++    revision: JSON.stringify([
++      hubEventKey(task),
++      input.createdAt,
++      input.responseCapability,
++      question,
++    ]),
++  };
++}
++
++type HubChoice = { kind: "select"; index: number } | { kind: "answer"; text: string };
++
++export type HubIntent =
++  | HubChoice
++  | { kind: "followUp"; text: string }
++  | { kind: "confirm" | "cancel" | "repeat" | "brief" | "open" | "next" | "previous" | "unknown" };
++
++const numbers = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
++
++/** Deliberately closed vocabulary. An inquiry about an option never selects it. */
++export function parseHubSpeech(raw: string): HubIntent {
++  // Android's Mandarin recognizer separates individual Chinese words with spaces.
++  const words = raw
++    .trim()
++    .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/gu, "$1")
++    .replace(/^(?:平板工作台|工作台|Tablet\s+Workbench)[，,。\s]+/iu, "");
++  const command = words
++    .replace(/[\s，,。！!]+/gu, "")
++    .replace(/[０-９]/gu, (n) => String(n.charCodeAt(0) - 0xff10));
++  if (/^(确认发送|确认提交)$/u.test(command)) return { kind: "confirm" };
++  if (/^(下一项|下一条|下一个任务)$/u.test(command)) return { kind: "next" };
++  if (/^(上一项|上一条|上一个任务)$/u.test(command)) return { kind: "previous" };
++  if (/^(取消|算了|先放着|不要发送|停止|停一下)$/u.test(command)) return { kind: "cancel" };
++  if (/^(重读|再读一遍|再说一遍|读一下|读题|读总结)$/u.test(command)) return { kind: "repeat" };
++  if (/^(打开原对话|打开对话|打开会话)$/u.test(command)) return { kind: "open" };
++  if (/^(读简报|工作简报|两台电脑有哪些任务|哪些在等我|有哪些待答|汇报进度)[？?]?$/u.test(command))
++    return { kind: "brief" };
++  const ordinal =
++    /^(?:(?:我?选(?:择)?|改成|改选)第?|第)([一二两三四五六七八九十]|[1-9]\d?)(?:个|项|种|号|个选项|选项)?$/u.exec(
++      command,
++    )?.[1];
++  if (ordinal) {
++    const value = ordinal === "两" ? 2 : Number(ordinal) || numbers.indexOf(ordinal);
++    return { kind: "select", index: value - 1 };
++  }
++  const reply = /^(按我说的回|回答|回复|追加指令|接着说|下一步)[，,：:\s]*(.+)$/su.exec(words);
++  if (reply?.[2]?.trim()) {
++    const text = reply[2].trim();
++    return /^(追加指令|接着说|下一步)$/u.test(reply[1]!)
++      ? { kind: "followUp", text }
++      : { kind: "answer", text };
++  }
++  return { kind: "unknown" };
++}
++
++export interface HubProposal {
++  readonly revision: string;
++  readonly label: string;
++  readonly choice: HubChoice;
++}
++
++export function proposeAnswer(input: HubQuestion, choice: HubChoice): HubProposal | null {
++  const { question, revision } = input;
++  if (choice.kind === "select") {
++    const option = question.options[choice.index];
++    if (!option) return null;
++    return { revision, choice, label: option.label };
++  }
++  if (question.allowCustomAnswer === false || !choice.text.trim()) return null;
++  return { revision, choice, label: choice.text.trim() };
++}
++
++export function checkedAnswer(fresh: HubQuestion | null, proposal: HubProposal) {
++  if (!fresh || fresh.revision !== proposal.revision) return null;
++  const check = proposeAnswer(fresh, proposal.choice);
++  if (check?.label !== proposal.label) return null;
++  const { choice } = proposal;
++  const { question } = fresh;
++  const option = choice.kind === "select" ? question.options[choice.index] : undefined;
++  const draft = option
++    ? { selectedOptionValues: [option.value ?? option.label] }
++    : { customAnswer: proposal.label };
++  return buildPendingUserInputAnswers([question], { [question.id]: draft });
++}
+diff --git a/packages/client-runtime/src/hub/hub.test.ts b/packages/client-runtime/src/hub/hub.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c31ab9767b802d929b8382cb457f835b7b3b4e5
+--- /dev/null
++++ b/packages/client-runtime/src/hub/hub.test.ts
+@@ -0,0 +1,471 @@
++import {
++  EnvironmentId,
++  MessageId,
++  PlanId,
++  RunId,
++  RuntimeRequestId,
++  ThreadId,
++} from "@t3tools/contracts/baseSchemas";
++import { describe, expect, it } from "vite-plus/test";
++import { presentThreadShell } from "../state/models.ts";
++import {
++  v2MessageRow,
++  v2Now,
++  v2Project,
++  v2Projection,
++  v2ThreadShell,
++} from "../state/orchestrationV2TestFixtures.ts";
++import type { ThreadPendingUserInput } from "../state/threadRequests.ts";
++import {
++  buildHubBoard,
++  hubChanges,
++  hubEventKey,
++  hubReply,
++  hubStatus,
++  hubTurnReport,
++  nextHubQueue,
++  workbenchFocus,
++  workbenchItems,
++  type HubSource,
++} from "./board.ts";
++import { checkedAnswer, ordinaryQuestion, parseHubSpeech, proposeAnswer } from "./dialogue.ts";
++import {
++  canConverse,
++  conversationIntent,
++  conversationTarget,
++  conversationTurn,
++} from "./conversation.ts";
++
++const a = EnvironmentId.make("host-a");
++const b = EnvironmentId.make("host-b");
++const runId = RunId.make("r1");
++const requestId = RuntimeRequestId.make("q1");
++const host = (environmentId: EnvironmentId): HubSource => ({
++  environmentId,
++  label: "Test host",
++  state: "live",
++  canOperate: true,
++});
++const task = { ...v2ThreadShell, latestRunId: runId };
++const waiting = presentThreadShell(a, {
++  ...task,
++  status: "running",
++  pendingRuntimeRequest: { id: requestId, kind: "user_input", createdAt: v2Now },
++});
++const input: ThreadPendingUserInput = {
++  requestId,
++  createdAt: "2026-01-01",
++  responseCapability: "live",
++  dismissible: false,
++  questions: [
++    {
++      id: "surface",
++      header: "界面",
++      question: "先看哪一版？",
++      multiSelect: false,
++      options: [
++        { label: "窄屏", description: "单列", value: "compact" },
++        { label: "横屏", description: "双列", value: " wide " },
++      ],
++    },
++  ],
++};
++const [machine] = buildHubBoard([host(a)], [waiting], []);
++const pending = machine!.tasks[0]!;
++const active = ordinaryQuestion(pending, { approvals: [], userInputs: [input] })!;
++
++describe("Hub routing", () => {
++  it("keeps colliding project and thread ids on different hosts separate", () => {
++    const board = buildHubBoard(
++      [host(a), host(b)],
++      [
++        waiting,
++        presentThreadShell(b, { ...task, status: "running" }),
++        waiting,
++        presentThreadShell(b, {
++          ...task,
++          lineage: { ...task.lineage, relationshipToParent: "subagent" },
++        }),
++      ],
++      [
++        { ...v2Project, environmentId: a, title: "A" },
++        { ...v2Project, environmentId: b, title: "B" },
++      ],
++    );
++    expect(board.map((m) => [m.pending, m.working, m.tasks[0]?.project])).toEqual([
++      [1, 0, "A"],
++      [0, 1, "B"],
++    ]);
++    expect(board[0]!.tasks[0]!.key).not.toBe(board[1]!.tasks[0]!.key);
++    const rows = workbenchItems([...board].reverse());
++    const otherRun = hubEventKey(board[1]!.tasks[0]!);
++    expect(workbenchFocus(rows, null, []).focus?.task.environmentId).toBe(a);
++    const current = workbenchFocus(rows, otherRun, [hubEventKey(pending)]);
++    expect(current.focus?.task.environmentId).toBe(b);
++    expect(current.incoming?.task.environmentId).toBe(a);
++    const pinned = board[1]!.tasks[0]!.key;
++    expect(conversationTarget(rows, pinned)?.task.environmentId).toBe(b);
++    const later = {
++      ...board[1]!.tasks[0]!,
++      runId: RunId.make("later"),
++      status: "interrupted" as const,
++    };
++    expect(
++      conversationTarget(workbenchItems([board[0]!, { ...board[1]!, tasks: [later] }]), pinned)
++        ?.task,
++    ).toBe(later);
++    const afterDisconnect = workbenchItems([board[0]!, { ...board[1]!, state: "offline" }]);
++    expect(workbenchFocus(afterDisconnect, otherRun, [otherRun]).focus?.task.environmentId).toBe(a);
++    expect(conversationTarget(afterDisconnect, pinned)).toBeUndefined();
++    expect(
++      conversationTarget(workbenchItems([{ ...board[1]!, canOperate: false }]), pinned),
++    ).toBeUndefined();
++  });
++
++  it("shows the active run instead of old results and allows reviewing a past result explicitly", () => {
++    const previous = { ...pending, requestId: null, status: "completed" as const };
++    const current = { ...previous, key: "current", status: "working" as const };
++    const results = workbenchItems([{ ...machine!, tasks: [previous] }]);
++    expect(workbenchFocus(results, null, []).focus).toBeUndefined();
++    expect(workbenchFocus(results, hubEventKey(previous), []).focus?.task).toBe(previous);
++    const items = workbenchItems([{ ...machine!, tasks: [previous, current] }]);
++    expect(workbenchFocus(items, null, []).focus?.task).toBe(current);
++    expect(workbenchFocus(items, null, [hubEventKey(previous)]).focus?.task).toBe(previous);
++  });
++
++  it("announces an observed completion once and drops it when that run restarts", () => {
++    const working = { ...pending, requestId: null, status: "working" as const };
++    const done = { ...working, status: "completed" as const };
++    const before = [{ ...machine!, tasks: [working] }];
++    const after = [{ ...machine!, tasks: [done] }];
++    const key = hubEventKey(done);
++    expect(nextHubQueue([], [{ ...machine!, tasks: [] }], after)).toEqual([]);
++    const queue = nextHubQueue([], before, after);
++    expect(queue).toEqual([key]);
++    expect(nextHubQueue(queue, after, after)).toBe(queue);
++    const restart = [{ ...machine!, tasks: [{ ...working, runId: RunId.make("new-run") }] }];
++    expect(nextHubQueue(queue, after, restart)).toEqual([]);
++  });
++
++  it("does not announce cached work, reconnections, or the same event twice", () => {
++    const empty = buildHubBoard([host(a)], [], []);
++    const offline = [{ ...machine!, state: "offline" as const }];
++    expect(hubChanges([], [machine!])).toEqual([]);
++    expect(hubChanges(empty, offline)).toEqual([]);
++    expect(hubChanges(offline, [machine!])).toEqual([]);
++    expect(
++      workbenchFocus(workbenchItems(offline), hubEventKey(pending), [hubEventKey(pending)]).focus,
++    ).toBeUndefined();
++    const replacement = { ...pending, requestId: RuntimeRequestId.make("new-question") };
++    const changed = workbenchItems([{ ...machine!, tasks: [replacement] }]);
++    const stale = workbenchFocus(changed, hubEventKey(pending), [hubEventKey(pending)]);
++    expect(stale.focus?.task).toBe(replacement);
++    expect(stale.manual).toBeUndefined();
++    expect(stale.incoming).toBeUndefined();
++    expect(hubChanges(empty, [machine!])).toEqual([pending]);
++    expect(hubChanges([machine!], [machine!])).toEqual([]);
++    expect(hubChanges([machine!], empty)).toEqual([]);
++    const queued = nextHubQueue([], empty, [machine!]);
++    expect(queued).toEqual([hubEventKey(pending)]);
++    expect(nextHubQueue(queued, [machine!], [machine!])).toBe(queued);
++    const disconnected = nextHubQueue(queued, [machine!], offline);
++    expect(disconnected).toEqual([]);
++    expect(nextHubQueue(disconnected, offline, [machine!])).toEqual([]);
++    expect(nextHubQueue(queued, [machine!], empty)).toEqual([]);
++  });
++
++  it("never treats a cancellation, an interruption, a rollback or a failure as success", () => {
++    for (const status of [
++      "interrupted",
++      "failed",
++      "cancelled",
++      "rolled_back",
++      "completed",
++    ] as const) {
++      expect(hubStatus(presentThreadShell(a, { ...task, status }))).toBe(status);
++    }
++  });
++
++  it("only quotes the final assistant answer from the chosen run", () => {
++    const ended = { ...pending, status: "completed" as const, requestId: null };
++    const base = v2MessageRow("result", 1).item;
++    if (base.type !== "user_message") throw new Error("unexpected fixture");
++    const answer = {
++      ...base,
++      type: "assistant_message" as const,
++      messageId: MessageId.make("m1"),
++      text: "本轮完成。",
++      runId,
++      streaming: false,
++    };
++    expect(hubReply(ended, [answer])).toBe("本轮完成。");
++    expect(
++      hubReply(ended, [
++        { ...answer, runId: RunId.make("old") },
++        { ...answer, streaming: true },
++        { ...answer, delivery: "async" },
++        { ...answer, phase: "commentary" },
++      ]),
++    ).toBe("");
++    expect(hubReply(pending, [answer])).toBe("");
++    const body = "回复原文。".repeat(80) + "这是最后一句。";
++    const message = {
++      ...answer,
++      id: answer.messageId,
++      role: "assistant" as const,
++      text: body,
++      createdAt: v2Now,
++    };
++    const omitted = { ...answer, textOmitted: true as const, text: "" };
++    expect(hubReply(ended, [omitted], [message])).toBe(body);
++    expect(hubReply(ended, [omitted], [{ ...message, runId: RunId.make("prior") }])).toBe("");
++  });
++
++  it("reports visible progress of an interrupted run without reading private reasoning, previous answers or tools", () => {
++    const stopped = { ...pending, status: "interrupted" as const, requestId: null };
++    const row = v2MessageRow("progress", 1).item;
++    if (row.type !== "user_message") throw new Error("unexpected fixture");
++    const base = { ...row, runId };
++    const progress = {
++      ...base,
++      type: "assistant_message" as const,
++      messageId: MessageId.make("m"),
++      text: "已完成检查。",
++      streaming: false,
++    };
++    expect(
++      hubTurnReport(stopped, {
++        messages: [],
++        turnItems: [
++          { ...progress, runId: RunId.make("old"), text: "历史结论" },
++          { ...progress, phase: "commentary" },
++          { ...progress, threadId: ThreadId.make("child"), text: "子任务" },
++          { ...progress, delivery: "async", text: "旁路消息" },
++          { ...progress, streaming: true, text: "尚未完成" },
++          { ...base, type: "reasoning", text: "private", streaming: false },
++          { ...base, type: "file_change", fileName: "app.ts", diffStr: "sensitive diff" },
++          {
++            ...base,
++            type: "todo_list",
++            planId: PlanId.make("p"),
++            steps: [
++              { id: "1", text: "安装依赖。", status: "completed" },
++              { id: "2", text: "发布", status: "running" },
++            ],
++          },
++        ],
++      }),
++    ).toEqual({
++      final: "",
++      progress: "已完成检查。",
++      completedSteps: ["安装依赖。"],
++      files: ["app.ts"],
++      failure: null,
++    });
++  });
++});
++
++describe("Opt-in workbench conversation", () => {
++  const messageId = MessageId.make("voice");
++  const requests = { approvals: [], userInputs: [] };
++  const detail = { environmentId: a, projection: v2Projection };
++  const shell = presentThreadShell(a, v2ThreadShell);
++  const idle = buildHubBoard([host(a)], [shell], [])[0]!.tasks[0]!;
++
++  it("keeps ordinary dictation and local stop controls separate from a structured answer", () => {
++    expect(conversationIntent("帮 我 跑 npm test", null)).toEqual({
++      kind: "message",
++      text: "帮我跑 npm test",
++    });
++    expect(conversationIntent("继续，先改第二个问题。", null)).toEqual({
++      kind: "message",
++      text: "继续，先改第二个问题。",
++    });
++    expect(conversationIntent("结束 对话。", null).kind).toBe("end");
++    expect(conversationIntent("取消发送", active).kind).toBe("cancel");
++    expect(conversationIntent("不对，先 别 发。", null).kind).toBe("cancel");
++    expect(conversationIntent("确认 发送", null).kind).toBe("invalid");
++    expect(conversationIntent("你好 工作台", null).kind).toBe("invalid");
++    const answer = conversationIntent("选 第 二 个", active);
++    if (answer.kind !== "answer") throw new Error("expected an answer");
++    expect(checkedAnswer(active, answer.proposal)).toEqual({ surface: " wide " });
++    expect(conversationIntent("选第三个", active).kind).toBe("invalid");
++    expect(conversationIntent("横屏", active)).toEqual(answer);
++    expect(ordinaryQuestion(pending, { ...requests, userInputs: [input, input] })).toBeNull();
++  });
++
++  it("dispatches once using this thread's settings and refuses stale, restricted and pending requests", () => {
++    const speak = (message: string) =>
++      conversationTurn(idle, shell, detail, requests, message, messageId);
++    expect(speak("继续")).toMatchObject({
++      threadId: shell.id,
++      message: { text: "继续", role: "user", messageId },
++      dispatchMode: "start",
++      resendAfterSocketLoss: false,
++      modelSelection: shell.modelSelection,
++      interactionMode: shell.interactionMode,
++      runtimeMode: shell.runtimeMode,
++    });
++    expect(speak("  ")).toBeNull();
++    for (const status of ["approval", "attention"] as const) {
++      const protectedTask = { ...pending, status };
++      expect(canConverse({ task: protectedTask, machine: machine! })).toBe(false);
++    }
++    for (const stale of [
++      { ...idle, environmentId: b },
++      { ...idle, runId },
++      { ...idle, readOnly: true },
++      pending,
++    ])
++      expect(conversationTurn(stale, shell, detail, requests, "继续", messageId)).toBeNull();
++    expect(
++      conversationTurn(idle, shell, { ...detail, environmentId: b }, requests, "继续", messageId),
++    ).toBeNull();
++    expect(
++      conversationTurn(
++        idle,
++        shell,
++        detail,
++        { ...requests, userInputs: [input] },
++        "继续",
++        messageId,
++      ),
++    ).toBeNull();
++    expect(conversationTurn(idle, shell, detail, null, "继续", messageId)).toBeNull();
++  });
++
++  it("uses the original run id for a bare resume, but keeps specific follow-ups verbatim", () => {
++    const run = {
++      id: runId,
++      threadId: shell.id,
++      ordinal: 1,
++      providerInstanceId: v2ThreadShell.providerInstanceId,
++      modelSelection: v2ThreadShell.modelSelection,
++      providerThreadId: null,
++      userMessageId: MessageId.make("original"),
++      rootNodeId: null,
++      activeAttemptId: null,
++      status: "interrupted" as const,
++      requestedAt: v2Now,
++      startedAt: v2Now,
++      completedAt: v2Now,
++      checkpointId: null,
++      contextHandoffId: null,
++    };
++    const stoppedShell = presentThreadShell(a, { ...task, status: "interrupted" });
++    const stopped = buildHubBoard([host(a)], [stoppedShell], [])[0]!.tasks[0]!;
++    const context = { ...detail, projection: { ...v2Projection, runs: [run] } };
++    const send = (text: string) =>
++      conversationTurn(stopped, stoppedShell, context, requests, text, messageId);
++    expect(send("继续")).toMatchObject({ manualContinuationOfRunId: runId, message: { text: "" } });
++    expect(send("继续，补上测试")?.message.text).toBe("继续，补上测试");
++    expect(send("继续，补上测试")?.manualContinuationOfRunId).toBeUndefined();
++    expect(conversationTurn(stopped, stoppedShell, detail, requests, "继续", messageId)).toBeNull();
++  });
++});
++
++describe("Hub voice answer", () => {
++  it("keeps the wake phrase separate from explicit commands and a separate confirmation", () => {
++    expect(parseHubSpeech("汇报 进度")).toEqual({ kind: "brief" });
++    expect(parseHubSpeech("下 一 条")).toEqual({ kind: "next" });
++    expect(parseHubSpeech("再 读 一 遍")).toEqual({ kind: "repeat" });
++    expect(parseHubSpeech("你好小助手，确认发送")).toEqual({ kind: "unknown" });
++    expect(parseHubSpeech("你好 工作台")).toEqual({ kind: "unknown" });
++    expect(parseHubSpeech("不要 确认 发送")).toEqual({ kind: "unknown" });
++  });
++
++  it("accepts segmented Mandarin without turning a mixed-language transcript into a command", () => {
++    expect(parseHubSpeech("选 第 二 个")).toEqual({ kind: "select", index: 1 });
++    expect(parseHubSpeech("下 一 项")).toEqual({ kind: "next" });
++    expect(parseHubSpeech("上一条")).toEqual({ kind: "previous" });
++    expect(parseHubSpeech("下 一 步 运行 npm test")).toEqual({
++      kind: "followUp",
++      text: "运行 npm test",
++    });
++    expect(parseHubSpeech("回 答 先 做 横 屏")).toEqual({ kind: "answer", text: "先做横屏" });
++    expect(parseHubSpeech("确 认 发 送")).toEqual({ kind: "confirm" });
++    expect(parseHubSpeech("我 还 没 确 认 发 送")).toEqual({ kind: "unknown" });
++  });
++  it("keeps requests for explanation and denials out of the send path", () => {
++    for (const speech of [
++      "选二有什么影响？",
++      "别选第一个",
++      "不确认发送",
++      "选二，确认发送",
++      "确认",
++      "批准",
++      "选一还是选二",
++    ]) {
++      expect(parseHubSpeech(speech).kind).toBe("unknown");
++    }
++    expect(parseHubSpeech("确认发送。").kind).toBe("confirm");
++    expect(parseHubSpeech("按我说的回，不要打印 3 份。")).toEqual({
++      kind: "answer",
++      text: "不要打印 3 份。",
++    });
++    expect(parseHubSpeech("下一步，继续测试")).toEqual({ kind: "followUp", text: "继续测试" });
++  });
++
++  it("requires valid ordinals and preserves the exact wire value instead of the visible label", () => {
++    const choice = parseHubSpeech("平板工作台，选第２个。");
++    expect(choice).toEqual({ kind: "select", index: 1 });
++    if (choice.kind !== "select") throw new Error("expected selection");
++    const proposal = proposeAnswer(active, choice)!;
++    expect(proposal.label).toBe("横屏");
++    expect(checkedAnswer(active, proposal)).toEqual({ surface: " wide " });
++    expect(proposeAnswer(active, { kind: "select", index: 2 })).toBeNull();
++  });
++
++  it("invalidates confirmation after a host, run, option, or pending request change", () => {
++    const proposal = proposeAnswer(active, { kind: "select", index: 0 })!;
++    const requests = { approvals: [], userInputs: [input] };
++    expect(checkedAnswer(null, proposal)).toBeNull();
++    for (const next of [
++      { ...pending, key: "other" },
++      { ...pending, runId: RunId.make("r2") },
++      { ...pending, requestId: RuntimeRequestId.make("q2") },
++    ]) {
++      expect(checkedAnswer(ordinaryQuestion(next, requests), proposal)).toBeNull();
++    }
++    const changed = {
++      ...input,
++      questions: [{ ...input.questions[0]!, options: [...input.questions[0]!.options].reverse() }],
++    };
++    expect(
++      checkedAnswer(ordinaryQuestion(pending, { approvals: [], userInputs: [changed] }), proposal),
++    ).toBeNull();
++  });
++
++  it("reserves user-only cards, approval requests and compound questions for the original client", () => {
++    const privateCard = presentThreadShell(a, {
++      ...task,
++      pendingRuntimeRequest: {
++        kind: "user_input",
++        id: requestId,
++        userOnly: true,
++        createdAt: v2Now,
++      },
++    });
++    expect(hubStatus(privateCard)).toBe("attention");
++    expect(
++      ordinaryQuestion({ ...pending, status: "approval" }, { approvals: [], userInputs: [input] }),
++    ).toBeNull();
++    for (const q of [
++      { ...input, questions: [...input.questions, ...input.questions] },
++      { ...input, questions: [{ ...input.questions[0]!, multiSelect: true }] },
++      { ...input, responseCapability: "not_resumable" as const },
++    ]) {
++      expect(ordinaryQuestion(pending, { approvals: [], userInputs: [q] })).toBeNull();
++    }
++    const restricted = {
++      ...input,
++      questions: [{ ...input.questions[0]!, allowCustomAnswer: false }],
++    };
++    expect(
++      proposeAnswer(ordinaryQuestion(pending, { approvals: [], userInputs: [restricted] })!, {
++        kind: "answer",
++        text: "test",
++      }),
++    ).toBeNull();
++  });
++});
+diff --git a/packages/client-runtime/src/hub/index.ts b/packages/client-runtime/src/hub/index.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6916d686b1fa66f814e3ebb9f64f84dc23e9421b
+--- /dev/null
++++ b/packages/client-runtime/src/hub/index.ts
+@@ -0,0 +1,3 @@
++export * from "./board.ts";
++export * from "./dialogue.ts";
++export * from "./conversation.ts";
